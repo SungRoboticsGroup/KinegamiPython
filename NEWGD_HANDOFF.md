@@ -124,11 +124,35 @@ Differences still to settle:
   porting ideas into this repo's data structures) only if that proves
   necessary.
 
-## Next step
-An adapter in this repository (planned name `dubinsGradientDescent.py`) that
-converts a `KinematicTree` to a `PathTree` and back, starting with a round
-trip test (a tree converted there and back is unchanged), then optimizing
-example trees for length alone to compare with PSO.
+## Adapter (`dubinsGradientDescent.py`)
+`toPathTree(tree)`, `fromPathTree(tree, pathTree)` and
+`optimizeTreeLength(tree, ...)`; tests in `test_dubinsGradientDescent.py`
+(`python test_dubinsGradientDescent.py`).  Its module docstring gives the
+mapping and the node conditions.  Points worth knowing:
+- Links are rebuilt from each edge's own CSC section (`pathFromEdge`), not
+  with `shortestCSC`, which could pick a different CSC.
+- A joint's proximal and distal parts become the node's fixed segments: a
+  `TxSegment` of `neutralLength/2` at the neutral state, otherwise one fixed
+  joint with the exact transform (so trees with nonzero states work, and are
+  optimized in that configuration).  Setting the states back to 0 afterwards
+  puts every real joint on its original neutral axis.  For length alone the
+  configuration makes no difference (each link's ends move together with the
+  joint states; the tests check the lengths agree); it will matter once
+  collisions are part of the objective.
+- Arc upper bounds are `pi - 1e-6`, since `LinkCSC` rejects turns of pi.
+- A turn's circle direction (`w1`/`w2`) is arbitrary when the turn angle is
+  zero, and the round trip does not keep it; Kinegami uses it only for turns
+  above `LinkCSC.EPSILON`.
+- `optimizeTreeLength` defaults to NewGD's sweep budget of 50000 iterations;
+  `optimize_tree`'s own default of 500 stops random 5-7 joint trees early
+  (and, capped at 300, its final pass left a condition error of 2e-3).
+- On random 4-7 joint trees (length only, no collisions), runs converge in
+  0.5-7 s and shorten the links by 59-94%.  Waypoint (`Free`) nodes turned
+  up to 129 deg, past the Euler-angle singularity NewGD warns about at 90 deg
+  (README open question "Free node rotation"); the runs still converged.
+
+## Next steps
+- Compare with PSO on the same trees, and decide how to handle collisions.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python
