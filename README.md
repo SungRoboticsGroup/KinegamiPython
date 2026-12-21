@@ -12,7 +12,11 @@ The interactive GUIs (in development) are `printedGUI.py` (3D-printed trees) and
 
 For known bugs and limitations that haven't been fixed yet, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
-We developed and tested this code in python 3.12. To install the requirements:
+We developed and tested this code in python 3.12. The gradient-descent Dubins path optimizer, `dubins_gd`, comes from the [DubinsPathOptimization](https://github.com/SungRoboticsGroup/DubinsPathOptimization) repository, included as a git submodule in `external/`. Clone with `git clone --recurse-submodules`, or in an existing clone run:
+
+`git submodule update --init`
+
+Then install the requirements (this also installs `dubins_gd` from the submodule, in editable mode):
 
 `pip install -r requirements.txt`
 

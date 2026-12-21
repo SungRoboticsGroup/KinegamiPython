@@ -1,0 +1,139 @@
+# Handoff: integrating the NewGD Dubins path optimizer
+
+Notes carried over from Claude Code sessions in the NewGD repository, for
+bringing its optimizer (or its core ideas) into KinegamiPython.  Written
+2026-12-21; updated the same day once the submodule was set up.
+
+## Where the source is
+- Repository: https://github.com/SungRoboticsGroup/DubinsPathOptimization
+- **Here it is the git submodule `external/DubinsPathOptimization`**
+  (pinned at `b28fd66`), installed into `.venv` in editable mode as the
+  package `dubins_gd` (`requirements.txt` has
+  `-e ./external/DubinsPathOptimization`).  After `git pull` in the
+  submodule, commit the new pin here.
+- Other checkouts: a WSL clone at `/home/daniel/collisions/DubinsPathOptimization`
+  (with its own `.venv` holding NewGD's pinned versions and pytest, for
+  running NewGD's tests), and the user's Windows checkout on OneDrive,
+  reachable from WSL at
+  `/mnt/c/Users/danie/OneDrive - PennO365/sunglab/sunglab/kinegami/Gradients/NewGD`.
+  Git from WSL is very slow there and reports every file as modified (CRLF
+  line endings only); prefer the WSL clone.
+- `main` (last commit `b28fd66`) has everything except region constraints.
+  Its `README.md` is the up-to-date description of the model, math and
+  algorithm, including the tree design (sections "Tree-Shaped Paths",
+  "Trees: shared node variables", "Rows and Jacobian in a tree", and the
+  open questions).  Read it rather than older design docs
+  (`DubinsOptimizationDesign.md` is out of date; `BRANCHING_PLAN.md` was
+  folded into the README and deleted).
+- **Package layout (since `b28fd66`):** the optimizer is the package
+  `dubins_gd/` (`dubins_chain`, `kinematics`, `constraints`, `path_tree`,
+  `stopping`, `path_optimizer`, with relative imports); its `__init__.py`
+  re-exports the API for building and optimizing a path or tree
+  (`from dubins_gd import PathTree, OnAxis, optimize_tree, ...`).  It
+  depends only on numpy, scipy and spatialmath-python.  Examples, plotting,
+  experiments, logging and tests stay at the NewGD repository root.  The
+  move was made because the flat top-level modules clashed with this repo
+  (`kinematics.py` vs `Kinematics.py` on case-insensitive file systems,
+  `examples.py` vs `examples/`).  NewGD's `algorithm_hash` was kept
+  unchanged across the move (`c52dc150f278`), and a sweep run matched the
+  pre-move code bit for bit.
+- Region constraints are only on the NewGD branch `region_constraints`
+  (`bccd477`), which predates the package move and would need rebasing onto
+  it.  **Not needed here for now** (the user may return to them).  They keep
+  a node's position in a sphere or convex polytope, orientation free; the
+  branch's `REGION_CONSTRAINTS_PLAN.md` lists open problems.
+
+## The model in brief
+- A 3D Dubins path is a virtual serial manipulator of 1-DOF segments:
+  `RxSegment` (roll about the forward axis), `ArcYSegment` (arc of fixed
+  radius curving toward local +y, angle in [0, pi]) and `TxSegment`
+  (straight, length > 0).  A CSC section is Rx, ArcY, Tx, Rx, ArcY, Rx.
+- Minimize total length subject to node conditions and joint bounds.  The
+  path is split into sections at its constrained nodes: a Gauss-Newton inner
+  loop enforces the conditions, and an outer null-space projected gradient
+  step (active-set bounds) shortens the path.  The README's "Why the path is
+  split" explains why it is not one chain.
+- Trees: `dubins_gd.PathTree` is a directed tree of paths.  Nodes carry a
+  condition: `Pinned`, `OnAxis`, `Free` (6 DOF) or `PinnedToParent`; edges
+  are Dubins sections.  Entry points: `dubins_gd.optimize_tree(tree)` and
+  `dubins_gd.optimize_path(chain, constraints)` (a single path, run as a
+  tree).  See the README's Quick Start and Code Layout.
+
+## Design decisions to keep (made with the user, 2026-11-17)
+- Nodes are frames that are axis-constrained and/or branch points.  Frames
+  match in all 6 DOF at nodes; roll matters.  When roll freedom is wanted,
+  it comes from an Rx joint on the edge.
+- A node can be both a branch point and axis-constrained.  An unconstrained
+  branch point is free (6 DOF).
+- Joint modules have static geometry: incoming edges meet the module's
+  proximal pose and outgoing edges start from its distal pose (modelled as
+  fixed segments around the node frame).  In examples, module segments are
+  1-4x the turning radius.
+- Terminology: a **waypoint** is a node with no fixed segments, where edges
+  join directly (proximal = node = distal frame).
+- Leaves are pinned in world coordinates by default; alternatively pinned
+  relative to the parent node, or axis-constrained.
+- Trees only: no joins (several incoming edges) or cycles unless asked for.
+- Objective: total length, summed equally over all edges.
+
+## Frame conventions (important at the boundary)
+- **Dubins frames** describe link and joint *shapes*: x = forward/tangent.
+  NewGD works entirely in these, and **KinegamiPython uses the same
+  convention** (`LinkCSC` takes the path direction from column 0 of its
+  start and end Dubins poses), so nothing needed changing in NewGD.
+- **Joint frames** describe the linkage's actual kinematics: z = axis of
+  motion.
+- In KinegamiPython a joint's Dubins frames (`DubinsFrame`,
+  `ProximalDubinsFrame`, `DistalDubinsFrame`) are its joint frames with the
+  columns cycled so that the path direction, column `pathIndex()`, comes
+  first (`dubinsColumnOrder`).  So the joint's z axis is Dubins z, y or x
+  for `pathIndex()` 0, 1 or 2.  With the node frame set to the joint's
+  `DubinsFrame()`, the matching `OnAxis` axis is `'zyx'[pathIndex()]`.
+- The proximal and distal frames are the joint pose moved back and forward
+  by `neutralLength/2` along the path direction (the distal one also moved
+  by the joint state), which corresponds to fixed `TxSegment`s of that
+  length on the node, at the neutral state.
+- Keep the optimizer's *virtual* joints (path segments) clearly separate
+  from the linkage's *actual* joints and links.  Constraint axes support x
+  (Dubins frame), z (joint frame) or any axis, not one hard-coded
+  convention (`AxisConstraint` and `OnAxis` take `axis=`).
+
+## Mapping KinegamiPython to NewGD
+| KinegamiPython | NewGD |
+|---|---|
+| `KinematicTree`: joints (nodes), links from parent distal to child proximal Dubins frames | `PathTree`: nodes, edges from D_u to P_v |
+| Joint, free to slide along and rotate about its z axis (as PSO does) | `OnAxis` node (2 variables), with the joint's fixed geometry as `proximal` / `distal` segments |
+| Waypoint (6-DOF in PSO) | internal `Free` node |
+| `LinkCSC` / `PathCSC` (from `shortestCSC`; roll absorbed by twist angles) | an edge's CSC section Rx, ArcY, Tx, Rx, ArcY, Rx |
+
+Differences still to settle:
+- **Collisions:** NewGD minimizes length only.  The PSO optimizer here
+  requires collision freedom in every listed configuration.
+- **Objective:** PSO's `linkLoss` uses squared link lengths by default
+  (`power=2`); NewGD sums lengths.
+- **Discrete choices:** PSO also tries each joint with its z axis reversed,
+  which gradient descent cannot do.
+- **Overlap at branch points:** sibling edges leave a node with the same
+  tangent (a NewGD open question).
+
+## Repository roles
+- NewGD stays about general Dubins paths: abstract example names, no
+  linkage-specific shapes or terms.  Application framing (linkages, joints,
+  modules) belongs here in KinegamiPython.  The user's preference is to keep
+  NewGD a self-contained, general submodule, integrating more closely (or
+  porting ideas into this repo's data structures) only if that proves
+  necessary.
+
+## Next step
+An adapter in this repository (planned name `dubinsGradientDescent.py`) that
+converts a `KinematicTree` to a `PathTree` and back, starting with a round
+trip test (a tree converted there and back is unchanged), then optimizing
+example trees for length alone to compare with PSO.
+
+## Environment
+- numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python
+  and roboticstoolbox-python.  KinegamiPython's `.venv` has numpy 1.26.4 and
+  spatialmath 1.1.14 (NewGD lists 1.1.15); the README tree example gives the
+  same result under both.
+- KinegamiPython's `.venv` has no pytest; run NewGD's tests from the WSL
+  clone's `.venv`.
