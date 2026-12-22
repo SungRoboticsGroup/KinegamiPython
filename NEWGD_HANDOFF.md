@@ -394,6 +394,28 @@ seed100 (`save/overnight/fragility/fragility.png`, `results.jsonl`):
   margin of 1e-3 r costs 60% of the length here; flat end caps (which loosen
   most contacts) may matter more than the margin.
 
+## PSO on the comparison trees (`comparePSO.py`, 2026-12-22)
+optimizationFunctions.optimizeTree at its defaults (power 1, DFS outward,
+one pass per joint as parameterSweep.py, parallel), same trees and
+configurations; results in `save/overnight/pso/` (trees + configs).  All six
+PSO results are collision-free by KinematicTree; their round-ended
+clearances are negative (round-cap overlaps that KinematicTree's flat ends
+accept), so the fair comparison is with `flatEnds=True` (running).
+
+| tree | PSO links | PSO wall | gradient descent, best round-ended |
+|---|---|---|---|
+| seed0, 4 joints | 15.61 | 1 min | **10.095** |
+| seed1, 5 joints | 20.545 | 18 min | **20.533** |
+| seed3, 7 joints | **25.33** | 26 min | 28.91 |
+| seed11, 6 joints | **19.10** | 12 min | 19.72 |
+| seed5, 6 joints | **21.95** | 12 min | 63.99 (40.1 at margin 0) |
+| seed8, 7 joints | **27.03** | 34 min | 64.11 |
+
+PSO (~12 cores) is shorter on 4 of 6, much shorter on seed5 and seed8, where
+every gradient-descent strategy ends in a poor local minimum; gradient
+descent takes seconds to minutes on one core.  (seed1's PSO run overlapped
+the end of the flat-ends benchmark; times slightly affected.)
+
 ## Next steps
 1. **Default strategy:** `start='auto'` was shortest on 22 of 25 benchmark
    trees at the lowest time; decide whether it should be the default, and
@@ -401,9 +423,11 @@ seed100 (`save/overnight/fragility/fragility.png`, `results.jsonl`):
 2. **Margin:** seed5 shows the default margin (1e-3 r) can close a gap a
    smaller one (1e-4 r) leaves open; reconsider the default once flat end
    caps are in.
-3. **Compare with PSO** on the comparison trees, with the same checks
-   (PSO minimizes squared link lengths by default and also tries reversing
-   joint z axes, which gradient descent cannot).
+3. **PSO vs gradient descent:** PSO escapes the local minima gradient
+   descent falls into (seed5, seed8).  Options: start gradient descent from
+   PSO's result (a polish), or use PSO-like global moves (z-axis flips,
+   re-parameterized restarts) around gradient descent.  (Correction: PSO's
+   optimizeTree defaults to power 1, plain lengths.)
 4. **Flat end caps in optimization:** `flatEnds=True` exists and is
    validated; compare it in optimization (see the overnight progress log),
    then decide the default.
