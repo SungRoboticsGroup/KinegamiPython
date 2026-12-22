@@ -1581,7 +1581,7 @@ class KinematicTree(Generic[F]):
         #export all the joints
         for i in range(0,len(tree.Joints)):
             start = time.time()
-            if not isinstance(tree.Joints[i],PrintedWaypoint):
+            if not isWaypoint(tree.Joints[i]):
                 tree.Joints[i].export3DFile(i,folder,fileFormat,manifold=manifold)
             print(f"Finished joint {i}/{len(tree.Joints) - 1}, Time: {time.time() - start} \r")
         
@@ -1919,7 +1919,7 @@ class KinematicTree(Generic[F]):
         """
         Returns a numpy array of the real (non-waypoint) joints in the chain.
         """
-        return np.array([i for i in range(len(self.Joints)) if not isinstance(self.Joints[i], Waypoint) and not isinstance(self.Joints[i], PrintedWaypoint) and not isinstance(self.Joints[i], EndTip)])
+        return np.array([i for i in range(len(self.Joints)) if not isinstance(self.Joints[i], (Waypoint, EndTip))], dtype=int)
 
     # Returns the current configuration of the chain as a numpy array of joint states.
     def configuration(self, realJointsOnly : bool = False) -> np.ndarray:
@@ -1934,7 +1934,7 @@ class KinematicTree(Generic[F]):
                 print(len(newConfig), len(self.realJointIndices()))
                 raise ValueError("Length mismatch between new configuration and real joints")
             for i, jointIndex in enumerate(self.realJointIndices()):
-                self.setJointState(i, newConfig[i])
+                self.setJointState(jointIndex, newConfig[i])
         else:
             if len(newConfig) != len(self.Joints):
                 print(len(newConfig), len(self.Joints))
