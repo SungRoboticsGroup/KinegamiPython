@@ -4,13 +4,16 @@ negative, next to KinematicTree's own verdict on each pair, to tell real collisi
 from overlaps of the round-ended model only.
 
 Usage:
-    python inspectOverlaps.py <tree file> --configs <configs json> [--threshold T] [--show]
+    python inspectOverlaps.py <tree file> --configs <configs json> [--threshold T] [--flat-ends] [--show]
 
 For every configuration and every pair KinematicTree checks (collisionCandidates, with
 its path window) whose clearance is below T * r (default -1e-3), prints:
 - the sampled clearance (tubeClearance, the optimizer's constraint) and the exact one
   (test_tubeClearance.referenceClearances), both treating tubes as round-ended,
 - KinematicTree.collision's verdict on the pair (flat ends, the same window).
+--flat-ends selects pairs by the flat-ended sampled clearance instead
+(TreeClearance(flatEnds=True), KinematicTree's own measure), leaving out overlaps of
+round end caps only; the exact clearance printed is still the round-ended one.
 Then draws each such pair, saved to <tree file without extension>_overlaps.png:
 - left: the whole tree in that configuration, the pair's two parts in color,
 - right: close-up of the two parts as solid tubes (surfaces, flat end discs outlined
@@ -88,13 +91,15 @@ def main():
     parser.add_argument('tree')
     parser.add_argument('--configs', required=True)
     parser.add_argument('--threshold', type=float, default=-1e-3)
+    parser.add_argument('--flat-ends', action='store_true')
     parser.add_argument('--show', action='store_true')
     args = parser.parse_args()
 
     tree = loadKinematicTree(args.tree)
     with open(args.configs) as f:
         configurations = json.load(f)
-    clearance, _, pairs = buildTreeClearance(tree, configurations)
+    clearance, _, pairs = buildTreeClearance(tree, configurations, flatEnds=args.flat_ends)
+    ends = 'flat ends' if args.flat_ends else 'round ends'
     sampled = clearance.evaluate()
     exact = referenceClearances(tree, configurations, pairs)
 
@@ -107,7 +112,7 @@ def main():
             _, _, tx, ty, keep = candidates[p]
             verdict = moved.collision(tx, ty, keepArc2=keep)
             found.append((c, p, moved, tx, ty, keep, verdict))
-            print(f"config {c}  {clearance.pairLabels[p]}: sampled {sampled.clearance[c, p]:+.4f}, "
+            print(f"config {c}  {clearance.pairLabels[p]}: sampled {sampled.clearance[c, p]:+.4f} ({ends}), "
                   f"exact {exact[c, p]:+.4f} (round ends); KinematicTree.collision: "
                   f"{'COLLISION' if verdict is not None else 'no collision'}"
                   + (f"; window keeps arc {keep[0]:.2f}-{keep[1]:.2f} of the second part "
@@ -150,12 +155,13 @@ def main():
         ax.scatter(*np.array([a, b]).T, color='red', s=20)
         equalAxes(ax, np.vstack(shown))
         label = clearance.pairLabels[p]
-        ax.set_title(f"config {c}: {label}\nround-ended clearance {sampled.clearance[c, p]:+.3f}; "
+        ax.set_title(f"config {c}: {label}\nsampled clearance ({ends}) {sampled.clearance[c, p]:+.4f}, "
+                     f"exact round-ended {exact[c, p]:+.4f}; "
                      f"KinematicTree.collision: {'COLLISION' if verdict is not None else 'none'}\n"
                      f"blue = first, orange = second" + (" (windowed stretch only)" if keep is not None else "")
                      + "; black rings = flat ends", fontsize=9)
     fig.tight_layout()
-    out = os.path.splitext(args.tree)[0] + '_overlaps.png'
+    out = os.path.splitext(args.tree)[0] + ('_flatOverlaps.png' if args.flat_ends else '_overlaps.png')
     fig.savefig(out, dpi=110)
     print(f"Saved {out}")
     if args.show:
