@@ -171,8 +171,8 @@ at the optimizer's result.  Points worth knowing:
 - The `PathTree` root has no proximal segments, so the root's proximal part
   is passed separately (`TreeClearance(proximal=...)`).
 - Arcs are sampled for an angle of pi, so the chord error (spacing^2/(8r),
-  3e-4 r at the default spacing r/20) holds for any q; sample counts are
-  frozen when the `TreeClearance` is built (straights are exact with any).
+  3e-4 r at the default spacing r/20) holds for any q.  Sampling and the
+  accuracy it gives: see "Clearance accuracy" below.
 - Speed: the closest samples come from k-d trees, Jacobians are computed only
   for the few points around each closest pair, and `evaluate(q, cutoff=...)`
   skips pairs farther apart than the cutoff (bounding boxes, then the k-d
@@ -476,6 +476,116 @@ writing):
   CPU per call varied up to 2x between processes on the loaded machine, so
   the exclusion is checked by construction, not by totals.)
 - Tests: `test_runRecord.py` (5), NewGD `tests/test_recording.py` (9).
+
+## Clearance accuracy: geometry, sampling, end caps and the error budget (2026-12-22)
+Written to be reusable as a paper appendix.  Code: `tubeClearance.py`
+(`buildTreeClearance`, `TreeClearance`), `dubinsGradientDescent.py`
+(`clearanceErrorBudget`, `largestValidSpacing`, the checks in
+`optimizeTreeLength`).
+
+**Geometry.**  Every part KinematicTree checks for collisions is a tube of
+radius r around a center line: a link's center line is its Dubins CSC path
+(two arcs of radius R = r, the Dubins radius equal to the tube radius, and a
+straight between them); a joint's parts (its proximal and distal halves, or
+the whole joint) are polylines through frame origins.  The clearance of a
+pair is the distance between their center lines minus the sum of their
+radii (round-ended tubes); a negative clearance is an overlap.  The pairs
+are KinematicTree's: every structural pair, with pairs along one path from
+the root cut back by its path window (the part within pi r along the path is
+not compared), recomputed from the current link lengths at every
+evaluation; parts shorter than 1e-5 are skipped, as KinematicTree does.
+
+**End caps.**  KinematicTree's tubes have flat ends (end discs): its
+collision test measures max(d1, d2), d1 the distance from one part's center
+line to the other part as a flat-ended solid, less the first part's radius
+(and d2 the other way round), and lets two parts touch end to end unless
+their end discs cross.  The default clearance is round-ended (each end is a
+hemisphere), a lower bound on KinematicTree's measure: conservative, and
+smooth.  Round caps set 79% of the contacts of collision-avoiding results on
+the benchmark trees.  `flatEnds=True` measures as KinematicTree does
+(one-sided max(d1, d2), with the end disc, the tube's side and the end's
+vertex as the closest feature), except that the end-to-end exemption is not
+modelled (conservative); it is optional and off by default (7.5x slower,
+and its own approximation error is not in the budget below).
+
+**Sampling** (spacing h, default r/20).  Center lines are sampled into
+polylines:
+- an arc: n = ceil(R min(q_max, pi) / h) + 1 points, for its largest angle,
+  so its spacing is at most h at any angle;
+- a straight: at every evaluation, n = max(n0, ceil(L / h) + 1) for its
+  current length L (n0 its count when the clearance was built), a function
+  of the state alone, so runs resumed from a checkpoint are unchanged
+  (before this, straights kept n0, and two-stage runs, which start with
+  many near-zero straights, ended with spacings of 0.17-0.75 r);
+- a joint part: n = ceil(L_max / h) + 1 for its longest length over the
+  configurations (a prismatic joint's parts lengthen with its state; before
+  this, the current configuration's length, which left 0.07 r in others).
+The closest points of a pair: the closest pair of samples (k-d tree), then
+the exact closest points of the segments within two of each (closed form).
+
+**Error budget.**  The measured clearance can exceed the true one
+(optimistic, the unsafe side) by:
+1. *chord*: an arc's chord lies up to its sagitta inside the arc,
+   R - sqrt(R^2 - h^2/4) ~ h^2 / (8R);
+2. *parallel*: along nearly parallel tubes the distance varies slowly, and
+   the closest pair of samples can be far from the closest points (beyond
+   the two segments searched), wherever a pair of samples happens to be well
+   aligned.  Samples misaligned by delta along the tubes are
+   sqrt(D^2 + delta^2) ~ D + delta^2/(2D) apart, delta <= h/2, so the
+   chosen stretch's true distance exceeds the minimum D by at most
+   h^2 / (8D), with D = 2r at contact: h^2 / (16r) (seen: seed5, at spacing
+   r/5, 2.8e-4 r against a bound of 2.5e-3 r);
+3. *accepted*: the optimizer accepts g = clearance - margin >= -tau
+   (`inequality_tol`, default 1e-4), an overlap of up to tau - m;
+4. *rebuild*: the KinematicTree rebuilt from the final state differs from
+   the optimizer's model by about `final_tol` (1e-5).
+
+A result is guaranteed collision-free by KinematicTree's test (overlaps up
+to c r allowed, `CONTACT_TOLERANCE` c) when
+
+    h^2/(8R) + h^2/(16r) + (tau - m) + final_tol <= c r,
+
+and exact contacts are feasible when m <= tau.  Exact contacts occur: a
+link whose first arc is at its bound pi (a U-turn) lies alongside its parent
+joint, center lines exactly 2r apart (seed115, and 3 of 25 length-only
+benchmark results); a margin above tau makes such a start infeasible
+(seed115's two-stage gave up; at margin 0 it converges to 38.03 in 28 s).
+Solving for h gives the largest spacing for the other three
+(`largestValidSpacing`):
+
+    h_max = sqrt( (c r - (tau - m) - final_tol) / (3 / (16 r)) ).
+
+| c (CONTACT_TOLERANCE) | tau | m | h_max | budget at h = r/20 |
+|---|---|---|---|---|
+| 1e-4 (current) | 1e-4 | 1e-3 r (current) | r/13.8 | -4.2e-4 r (ok; exact contacts infeasible) |
+| 1e-4 | 1e-4 | 0 | none | 5.8e-4 r > 1e-4 r |
+| 6e-4 (planned) | 1e-4 | 0 | r/19.6 | 5.8e-4 r <= 6e-4 r |
+
+`optimizeTreeLength` checks the budget before a collision-avoiding run (the
+nominal spacing; also warns when m > tau, and that flat ends are outside
+the budget) and after it, with the largest spacing actually present in the
+final state (`TreeClearance.largestSpacing`; `run.clearanceBudget`).
+
+**Observed.**  At r/20 the sampled clearance was optimistic by up to
+1.8e-4 r over 316 contacts of 71 valid benchmark results (the chord term
+dominates); with margin 0 and c = 1e-4, seed8 ended at -1.1e-4 r (one
+KinematicTree collision).  Not in the budget: the flat-end clearance's own
+error (-5.7e-3 to +3.6e-3 r against an exact flat-ended measure in
+`testFlatEnds`), and KinematicTree's own measure (LinkCSC's sdf
+underestimates distances outside bends, which makes it stricter, not
+looser).
+
+**Alternative studied: refinement onto the true center lines**
+(`TreeClearance(refine=True)`, `measureRefinement.py`,
+`save/refinement/summary.md`).  Closest points refined over whole pieces
+(an arc by alternating closed-form projections, straights in closed form)
+remove both sampling terms: errors <= 1.2e-8 r at spacings r/20 to r/1,
+gradients to 2e-8, but evaluation costs about 1.3x the chords' at r/5 (it
+cannot be made much coarser to pay for itself: the cost is mostly per pair).
+Decision (user, 2026-12-22, pending the end-to-end comparison): keep the
+chords (simpler to describe and maintain) and set CONTACT_TOLERANCE to
+6e-4 r, which the budget above covers at h = r/20 (physically negligible:
+6 um for r = 1 cm).
 
 ## Next steps
 1. **Default strategy:** `start='auto'` was shortest on 22 of 25 benchmark
