@@ -3,24 +3,32 @@
 Notes carried over from Claude Code sessions in the NewGD repository, for
 bringing its optimizer (or its core ideas) into KinegamiPython.  Written
 2026-12-21; updated the same day once the submodule was set up, and again
-with collision avoidance.
+with collision avoidance; on 2026-12-22 with run records, the clearance's
+error budget and the new defaults (margin 0, contact tolerance 6e-4 r).
+Open problems: "Known issues" and "Next steps" at the end.
 
 ## Where the source is
 - Repository: https://github.com/SungRoboticsGroup/DubinsPathOptimization
 - **Here it is the git submodule `external/DubinsPathOptimization`**
-  (pinned at `f90698d`, the NewGD branch `inequality-constraints`, not yet
-  pushed or merged into NewGD's `main`), installed into `.venv` in editable mode as the
+  (pinned at `9668650`, the NewGD branch `inequality-constraints`:
+  inequality constraints, giving up on unreachable feasible sets, starting
+  from a recorded state, recording and resuming; not yet pushed or merged
+  into NewGD's `main`; push it before pushing a KinegamiPython commit that
+  pins it), installed into `.venv` in editable mode as the
   package `dubins_gd` (`requirements.txt` has
   `-e ./external/DubinsPathOptimization`).  After `git pull` in the
   submodule, commit the new pin here.
-- Other checkouts: a WSL clone at `/home/daniel/collisions/DubinsPathOptimization`
-  (with its own `.venv` holding NewGD's pinned versions and pytest, for
-  running NewGD's tests), and the user's Windows checkout on OneDrive,
+- NewGD changes are made and committed in the submodule checkout itself
+  (on `inequality-constraints`).  Other checkouts: a WSL clone at
+  `/home/daniel/collisions/DubinsPathOptimization` (on `main`; its `.venv`
+  holds NewGD's pinned versions and pytest: run NewGD's tests in the
+  submodule with that interpreter), and the user's Windows checkout on OneDrive,
   reachable from WSL at
   `/mnt/c/Users/danie/OneDrive - PennO365/sunglab/sunglab/kinegami/Gradients/NewGD`.
   Git from WSL is very slow there and reports every file as modified (CRLF
   line endings only); prefer the WSL clone.
-- `main` (last commit `b28fd66`) has everything except region constraints.
+- NewGD's `main` (last commit `b28fd66`) has everything except region
+  constraints and the `inequality-constraints` work above.
   Its `README.md` is the up-to-date description of the model, math and
   algorithm, including the tree design (sections "Tree-Shaped Paths",
   "Trees: shared node variables", "Rows and Jacobian in a tree", and the
@@ -615,25 +623,72 @@ ran on a less loaded machine than the others, so their times are not
 comparable; part of their speed is real: with margin 0, two-stage succeeds
 where the old margin forced the slower search, seed115 19 s against 236 s.)
 
+## Known issues
+Gradient-descent integration only; Kinegami's own known issues are in
+`KNOWN_ISSUES.md`.
+- **Local minima.**  Gradient descent stops in the local minimum its start
+  leads to: seed5 40.1 and seed8 64.1, where PSO reaches 21.95 and 27.03.
+  Two-stage and direct runs, and two-stage from the rebuilt tree or from
+  the length-only state (`q_initial`), can end in different minima (seed1:
+  20.533 vs 20.853; seed107: rebuilding escaped 18.36 for 13.95).
+- **Results before 2026-12-22 used the old defaults.**  The overnight
+  benchmark, fragility, comparison and flat-end runs (`save/overnight/`)
+  ran with margin 1e-3 r, contact tolerance 1e-4 r and the earlier
+  sampling (straights and joint parts sampled more sparsely as described in
+  "Clearance accuracy"), so their numbers, `start='auto'`'s 22 of 25 among
+  them, need rerunning before they are quoted; the 10-tree end-to-end
+  comparison (`save/refinement/endToEnd.md`) shows the direction (margin 0:
+  total length 297.8 against 322.0).
+- **Round end caps are conservative.**  The default clearance is
+  round-ended while KinematicTree's tubes are flat-ended, so the optimizer
+  keeps apart tubes Kinegami would let touch: seed123's length-only result
+  (9.91) has no KinematicTree collision but round-cap overlaps of -0.55 r,
+  and gradient descent ends at 10.24; seed101's two-stage was pushed from
+  19.99 into a minimum at 32.3.  `start='auto'` also never returns the
+  length-only result as it is, even when it passes KinematicTree's check.
+- **Flat end caps are not ready to be the default** (`flatEnds=True`):
+  7.5x slower (median), two-stage gives up more often with them, their own
+  approximation error (-5.7e-3 to +3.6e-3 r in `testFlatEnds`) is outside
+  the error budget, KinematicTree's end-to-end exemption is not modelled,
+  and seed103's flat two-stage ended with a -0.0102 r overlap the optimizer
+  did not see (see "Flat end caps in optimization": being rechecked on the
+  sampling fixes).
+- **Evaluation cost** is mostly fixed per pair (k-d queries, preparing each
+  object per configuration), so coarser sampling saves little; the error
+  budget fixes the spacing at r/20 anyway.
+- **testUnrepairableStartGivesUp takes ~100 s** since straights are
+  resampled as they grow (it gave up after 1 step in 4 s before, through
+  the divergence guard; now after 20 steps).
+- **Run records accumulate** under `save/runs/` (1-8 MB per call, a few
+  hundred MB per benchmark); nothing deletes old ones.
+- **The error budget leaves out** one second-order term (the near-parallel
+  search drifting by about alpha h / 2) and anything flat ends add; the
+  rounding of the default spacing to r/N covers the former at the defaults.
+
 ## Next steps
-1. **Default strategy:** `start='auto'` was shortest on 22 of 25 benchmark
-   trees at the lowest time; decide whether it should be the default, and
-   whether a 'best of two-stage and direct' option is worth 3x the time.
-2. **Margin:** resolved 2026-12-22: margin 0 and CONTACT_TOLERANCE 6e-4 r
-   with the spacing from the error budget (see "Clearance accuracy").
-   seed5 now gives 40.1.
-3. **PSO vs gradient descent:** deferred (user, 2026-12-22) until gradient
-   descent's issues are worked out and it has been tested on many more
-   trees.  The user's current guess: run gradient descent to a local
-   minimum, then PSO to try to escape to a lower one.  (PSO escapes the
-   minima gradient descent falls into on seed5 and seed8.)
-4. **Flat end caps in optimization:** fix the seed103 discrepancy (above),
-   then make the flat-end correction fast (vectorize the per-pair work) and
-   find out why two-stage gives up more often with it; then decide the
-   default.
-5. The periodic search checks the recorded descent afterwards; checking
-   during the length-only run (stopping it at the first collision) would
-   save the rest of that run (3-7 s on 4-7 joints), if it ever matters.
+In the order planned:
+1. **Rerun the benchmark and comparison with the new defaults** (margin 0,
+   contact tolerance 6e-4 r, spacing from the budget, the sampling fixes),
+   with recording on, and redo their summaries and plots.
+2. **Default strategy:** decide from (1) whether `start='auto'` becomes the
+   default (before the new defaults it was the shortest on 22 of 25 trees
+   at the lowest time; margin 0 lets two-stage succeed more often), and
+   whether to return the length-only result when it already passes
+   KinematicTree's check (cheap: one detectCollisions per configuration).
+3. **Flat end caps:** confirm seed103 on the sampling fixes, bound their
+   approximation error for the budget, model the end-to-end exemption,
+   find out why two-stage gives up more often with them, and speed up the
+   per-pair work; then decide the default.
+4. **Many more trees** (larger and more varied benchmarks) to understand
+   where gradient descent does well and badly.
+5. **PSO with gradient descent:** deferred (user, 2026-12-22) until (1)-(4).
+   The user's current guess: run gradient descent to a local minimum, then
+   PSO to try to escape to a lower one.
+6. **NewGD:** merge `inequality-constraints` into NewGD's `main` (after
+   review), and push both repositories.
+7. Smaller items: a retention policy for `save/runs/`; checking collisions
+   during the length-only run instead of afterwards (the periodic search
+   would save 3-7 s per call); per-pair evaluation cost.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

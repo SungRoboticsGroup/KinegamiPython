@@ -4,6 +4,11 @@ Known bugs and limitations that haven't been fixed yet. Each entry describes wha
 
 - [End effector collision checking under-approximates the geometry](#end-effector-collision-checking-under-approximates-the-geometry)
 - [`realJointIndices()` raises `NameError`, and related `realJointsOnly` bugs](#realjointindices-raises-nameerror-and-related-realjointsonly-bugs)
+- [`test_collision_free_configs.py` uses joint classes that no longer exist](#test_collision_free_configspy-uses-joint-classes-that-no-longer-exist)
+- [`LinkCSC.sdf` underestimates distances outside a bend](#linkcscsdf-underestimates-distances-outside-a-bend)
+- [`LinkCSC` drops turns below `EPSILON`, and its path error can exceed the contact tolerance](#linkcsc-drops-turns-below-epsilon-and-its-path-error-can-exceed-the-contact-tolerance)
+
+Issues of the gradient-descent optimizer integration (`dubinsGradientDescent.py`, `tubeClearance.py`) are listed in [NEWGD_HANDOFF.md](NEWGD_HANDOFF.md), "Known issues".
 
 ---
 
@@ -101,3 +106,50 @@ def realJointIndices(self) -> np.ndarray:
 - In `setConfiguration`, change `self.setJointState(i, newConfig[i])` to `self.setJointState(jointIndex, newConfig[i])` in the `realJointsOnly` branch.
 - Add a test with a tree containing waypoints, a start tip, an end tip, and a gripper. It should check that `configuration(realJointsOnly=True)` → `setConfiguration(..., realJointsOnly=True)` round-trips and touches only the intended joints.
 - Separately, decide whether to delete or update `export3DKinematicTree`, `origamiGUI.generate_stl` and `examples/trees/manualHandPrinted.py`.
+
+---
+
+## `test_collision_free_configs.py` uses joint classes that no longer exist
+
+**Type:** stale test.
+
+### What happens
+`python test_collision_free_configs.py` fails at once with `NameError: name 'PrismaticJoint' is not defined`. Its tree generator (`generate_test_tree`) builds `RevoluteJoint(numSides, r, ...)` and `PrismaticJoint(numSides, r, ...)`, the joint classes from before the class-hierarchy reorganization (`6f48995f`), which replaced them with `Revolute`, `Prismatic` and friends (`Joint.py`) without a `numSides` argument.
+
+### Scope
+Only this test. The file was last changed in `6f48995f`, so nothing it checks has run since the reorganization.
+
+### Suggested fix
+Rewrite the generator with the current classes, or with `test_dubinsGradientDescent.randomTree`, which builds random trees the same way for the optimizer tests; or delete the test if `test_collision_halves.py` and `test_tubeClearance.py` cover what it was for.
+
+---
+
+## `LinkCSC.sdf` underestimates distances outside a bend
+
+**Type:** limitation (conservative).
+
+### What happens
+A link's arcs are measured with `sdf_torus_section_flat_ended`, which underestimates the distance to points outside the bend. Example: `seed11_6joints_shortened` (`test_tubeClearance.trees()`), configuration 1, Link 9's end point against Link 6: the true distance to Link 6's flat-ended solid is 2.1465 (360-spoke surface sampling), `LinkCSC.sdf` gives 1.8685.
+
+### Scope
+`KinematicTree.collision` measures each part's center line against the other's sdf, so it can report a collision (or a smaller clearance) where the true solids are clear. That is the safe direction: no real overlap is missed. A result exactly at contact by the true geometry, next to a bend, could be flagged.
+
+### Suggested fix
+An exact distance to a torus section (closest point on the arc's circle, then the tube), with the flat end caps as discs; compare against sampled surfaces as `test_collision_halves.py` does for `sdf_cylinder`.
+
+---
+
+## `LinkCSC` drops turns below `EPSILON`, and its path error can exceed the contact tolerance
+
+**Type:** limitation.
+
+### What happens
+1. `LinkCSC` builds no elbow for a turn smaller than its `EPSILON` (0.01 rad by default) and goes straight on. After a small turn and a long straight, its own consistency check fails (an optimized link with theta1 = 0.0042 before a straight of 4.2 ended 0.018 off). `dubinsGradientDescent.fromPathTree` works around it by rebuilding such links with `EPSILON = 1e-6` (`EXACT_LINK_EPSILON`).
+2. `LinkCSC` accepts CSC paths whose pieces miss each other by up to `DISTANCE_EPSILON` = 0.01 r, while a collision needs an overlap of more than `CONTACT_TOLERANCE` (6e-4 r since 2026-12-22). A link that U-turns alongside its parent joint with arcs that miss by 0.0014 r was counted as a 0.0014 r overlap (PSO.md, "Open: path error can exceed the contact tolerance").
+
+### Scope
+1 affects any link with a small turn (the workaround covers trees rebuilt from the optimizer). 2 affects exact contacts built by Kinegami's own path solver.
+
+### Suggested fix
+Build elbows for any nonzero turn (or tie `EPSILON` to the geometry's accuracy), and tighten the CSC solver's tolerance to well below `CONTACT_TOLERANCE`, or raise the tolerance to the path accuracy.
+
