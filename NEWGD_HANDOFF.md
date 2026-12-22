@@ -344,12 +344,26 @@ configs, for viewConfigurations.py / inspectOverlaps.py).
   re-parameterizes edges and node anchors); worth investigating for plain
   length optimization too.
 
+## Fragility (`fragilityCollisionAvoidance.py`, 2026-12-22)
+Direct runs with margins 0, 1e-4, 5e-4, 1e-3, 2e-3 r and four starts
+perturbed by noise 1e-3 (at margin 1e-3 r), on seed5, seed3, seed11 and
+seed100 (`save/overnight/fragility/fragility.png`, `results.jsonl`):
+- seed3, seed11, seed100: every run ends within 0.02 of the others.
+- seed5 is bistable rather than chaotic: margins 0 and 1e-4 r give 40.1,
+  5e-4 and 1e-3 r give 64.0 (2e-3 r: 65.6); the perturbed starts all give
+  64.0.  A tube squeezes through a gap of a few 1e-4 r that the larger
+  margins close.  The margin-0 result is valid by KinematicTree's check
+  (exact clearance -3.9e-5 r, within its 1e-4 r tolerance), so the default
+  margin of 1e-3 r costs 60% of the length here; flat end caps (which loosen
+  most contacts) may matter more than the margin.
+
 ## Next steps
 1. **Default strategy:** `start='auto'` was shortest on 22 of 25 benchmark
    trees at the lowest time; decide whether it should be the default, and
    whether a 'best of two-stage and direct' option is worth 3x the time.
-2. **Fragility:** understand seed5 (40.1 vs 64.0 for margins 0 and 1e-3 r),
-   e.g. several margins or perturbed starts, before comparing with PSO.
+2. **Margin:** seed5 shows the default margin (1e-3 r) can close a gap a
+   smaller one (1e-4 r) leaves open; reconsider the default once flat end
+   caps are in.
 3. **Compare with PSO** on the comparison trees, with the same checks
    (PSO minimizes squared link lengths by default and also tries reversing
    joint z axes, which gradient descent cannot).
