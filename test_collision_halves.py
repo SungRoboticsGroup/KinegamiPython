@@ -124,7 +124,7 @@ def testRandomAgainstSolids(trials=60):
 def testUTurnTangency():
     # A link that goes straight for 3, U-turns and ends at a joint heading back alongside it, exactly 2r from
     # the link's straight part (beyond the window): they only touch, no collision. The CSC path solver places
-    # the straight part about 7e-6 r off, which CONTACT_TOLERANCE (1e-4 r) absorbs. (A tighter U-turn can't be
+    # the straight part about 7e-6 r off, which CONTACT_TOLERANCE (6e-4 r) absorbs. (A tighter U-turn can't be
     # built: links bend with radius r.)
     tree = KinematicTree(TransverseRevolute(r=r, Pose=SE3(), minAngle=-np.pi/2, maxAngle=np.pi/2))
     place(tree, 0, TransverseRevolute(r=r, Pose=SE3.Trans(4 - 1, 2 * r, 0) @ SE3.Rz(np.pi),

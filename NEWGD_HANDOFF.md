@@ -284,8 +284,10 @@ close up with KinematicTree's verdict on it.  What was found:
   check fails (seed3 two-stage: theta1 0.0042 before a straight of 4.2, off
   by 0.018).  `fromPathTree` then rebuilds that link with `EPSILON = 1e-6`
   (`EXACT_LINK_EPSILON`), so it follows the optimized path exactly.
-- **Margin, giving up, safety net:** `optimizeTreeLength` with
-  `avoidCollisions` now defaults to `margin = 1e-3 r` (the optimizer accepts
+- **Margin, giving up, safety net:** (the margin and contact tolerance
+  below were superseded on 2026-12-22: margin 0, `CONTACT_TOLERANCE` 6e-4 r,
+  spacing from the error budget; see "Clearance accuracy")  `optimizeTreeLength` with
+  `avoidCollisions` defaulted to `margin = 1e-3 r` (the optimizer accepts
   -1e-4 on sampled center lines within 3e-4 r of the true ones, and
   KinematicTree counts beyond -1e-4 r as a collision: with margin 0 seed8
   direct ended at -1.1e-4 r, one collision; with the margin every result has
@@ -508,7 +510,9 @@ vertex as the closest feature), except that the end-to-end exemption is not
 modelled (conservative); it is optional and off by default (7.5x slower,
 and its own approximation error is not in the budget below).
 
-**Sampling** (spacing h, default r/20).  Center lines are sampled into
+**Sampling** (spacing h; `optimizeTreeLength`'s default is derived from
+the error budget below, `defaultSpacing`: r/20 at the defaults;
+`buildTreeClearance` alone defaults to r/20).  Center lines are sampled into
 polylines:
 - an arc: n = ceil(R min(q_max, pi) / h) + 1 points, for its largest angle,
   so its spacing is at most h at any angle;
@@ -557,9 +561,18 @@ Solving for h gives the largest spacing for the other three
 
 | c (CONTACT_TOLERANCE) | tau | m | h_max | budget at h = r/20 |
 |---|---|---|---|---|
-| 1e-4 (current) | 1e-4 | 1e-3 r (current) | r/13.8 | -4.2e-4 r (ok; exact contacts infeasible) |
+| 1e-4 (before 2026-12-22) | 1e-4 | 1e-3 r (before) | r/13.8 | -4.2e-4 r (ok; exact contacts infeasible) |
 | 1e-4 | 1e-4 | 0 | none | 5.8e-4 r > 1e-4 r |
-| 6e-4 (planned) | 1e-4 | 0 | r/19.6 | 5.8e-4 r <= 6e-4 r |
+| 6e-4 (current) | 1e-4 | 0 (current) | r/19.6 | 5.79e-4 r <= 6e-4 r |
+
+The default spacing (`defaultSpacing`) is not h_max itself but r/N for the
+smallest whole N with r/N <= h_max, checked against the budget with the
+exact sagitta (N raised until it passes): a readable fraction of r, with
+real slack rather than none (rounding at the boundary, or the budget's one
+unmodelled second-order term, in which along nearly parallel tubes the
+stretch searched can also sit up to about alpha h / 2 off for a small angle
+alpha between them, are then covered).  At the defaults h_max = r/19.6, so
+h = r/20, and the budget is 5.79e-4 r of the 6e-4 r allowed.
 
 `optimizeTreeLength` checks the budget before a collision-avoiding run (the
 nominal spacing; also warns when m > tau, and that flat ends are outside
@@ -583,18 +596,32 @@ script `measureRefinement.py`; results in `save/refinement/summary.md` and
 remove both sampling terms: errors <= 1.2e-8 r at spacings r/20 to r/1,
 gradients to 2e-8, but evaluation costs about 1.3x the chords' at r/5 (it
 cannot be made much coarser to pay for itself: the cost is mostly per pair).
-Decision (user, 2026-12-22, pending the end-to-end comparison): keep the
-chords (simpler to describe and maintain) and set CONTACT_TOLERANCE to
-6e-4 r, which the budget above covers at h = r/20 (physically negligible:
-6 um for r = 1 cm).
+Decision (user, 2026-12-22): keep the chords (simpler to describe and
+maintain, and less exposed to edge cases when other parts change) and set
+CONTACT_TOLERANCE to 6e-4 r in KinematicTree, the one shared definition of
+contact, which the budget above covers at h = r/20 (physically negligible:
+6 um for r = 1 cm); margin 0.
+
+**End-to-end comparison** (`start='auto'`, 10 trees: the six comparison
+trees and seed101, 109, 115, 123; `save/refinement/endToEnd.md`).  Chords
+at r/20 with margin 0 (inequality_tol 1e-4) were valid on all 10 by the
+exact clearance at 6e-4 r (worst -1.4e-4 r, seed3) and on 9 at the old
+1e-4 r (seed8 at -1.0e-4 r); total length 297.8 against 322.0 with the old
+margin of 1e-3 r (seed5 64.0 -> 40.1; seed115's U-turn start now works by
+two-stage, 38.21 -> 38.03; seed11 19.72 -> 19.48).  Refined variants at
+r/20, r/10 and r/5 (margin 0, inequality_tol 5e-5): valid on all 10 at
+either tolerance, about the same lengths.  (The chords-at-margin-0 runs
+ran on a less loaded machine than the others, so their times are not
+comparable; part of their speed is real: with margin 0, two-stage succeeds
+where the old margin forced the slower search, seed115 19 s against 236 s.)
 
 ## Next steps
 1. **Default strategy:** `start='auto'` was shortest on 22 of 25 benchmark
    trees at the lowest time; decide whether it should be the default, and
    whether a 'best of two-stage and direct' option is worth 3x the time.
-2. **Margin:** seed5 shows the default margin (1e-3 r) can close a gap a
-   smaller one (1e-4 r) leaves open; reconsider the default once flat end
-   caps are in.
+2. **Margin:** resolved 2026-12-22: margin 0 and CONTACT_TOLERANCE 6e-4 r
+   with the spacing from the error budget (see "Clearance accuracy").
+   seed5 now gives 40.1.
 3. **PSO vs gradient descent:** deferred (user, 2026-12-22) until gradient
    descent's issues are worked out and it has been tested on many more
    trees.  The user's current guess: run gradient descent to a local

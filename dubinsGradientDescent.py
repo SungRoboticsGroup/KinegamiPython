@@ -473,7 +473,8 @@ def clearanceErrorBudget(r: float, spacing: float, inequalityTol: float, margin:
     ends; all lengths absolute):
 
     - chord: the clearance measures arcs by their chords (sample spacing h,
-      arc radius = the Dubins radius r): up to h^2 / (8 r) optimistic;
+      arc radius = the Dubins radius r): up to the sagitta r - sqrt(r^2 -
+      h^2/4) ~ h^2 / (8 r) optimistic;
     - parallel: along nearly parallel tubes the closest samples can be far
       from the closest points (the search then looks in the wrong place),
       by at most the samples' misalignment, h^2 / (8 D) with D = 2r at contact;
@@ -487,7 +488,7 @@ def clearanceErrorBudget(r: float, spacing: float, inequalityTol: float, margin:
     exact contacts (a U-turn: an arc of pi laying a link alongside its
     parent joint, clearance 0) are feasible.  Flat end caps (flatEnds) add
     their own approximation error, not counted here."""
-    chord = spacing ** 2 / (8 * r)
+    chord = r - np.sqrt(max(r ** 2 - spacing ** 2 / 4, 0.0))      # the sagitta, ~ h^2 / (8r)
     parallel = spacing ** 2 / (16 * r)
     accepted = inequalityTol - margin
     total = chord + parallel + accepted + finalTol
@@ -497,10 +498,29 @@ def clearanceErrorBudget(r: float, spacing: float, inequalityTol: float, margin:
 
 def largestValidSpacing(r: float, inequalityTol: float, margin: float, contactTolerance: float,
                         finalTol: float = 1e-5) -> Optional[float]:
-    """The largest sample spacing clearanceErrorBudget accepts (None if no
-    spacing does: the other terms already exceed the contact tolerance)."""
+    """The largest sample spacing clearanceErrorBudget accepts, h_max =
+    sqrt((contactTolerance - (inequalityTol - margin) - finalTol) / (3 /
+    (16 r))) with the sagitta approximated by h^2 / (8 r) (None if no spacing
+    does: the other terms already exceed the contact tolerance)."""
     room = contactTolerance - (inequalityTol - margin) - finalTol
     return float(np.sqrt(room / (3 / (16 * r)))) if room > 0 else None
+
+
+def defaultSpacing(r: float, inequalityTol: float, margin: float, contactTolerance: float,
+                   finalTol: float = 1e-5) -> Optional[float]:
+    """optimizeTreeLength's default sample spacing: r / N for the smallest
+    whole N with r / N <= largestValidSpacing, checked against the budget
+    with the exact sagitta (N raised until it passes), so the spacing is a
+    readable fraction of r with some slack, not the boundary value itself.
+    r/20 for CONTACT_TOLERANCE 6e-4, inequality_tol 1e-4, margin 0.  None if
+    no spacing satisfies the budget."""
+    largest = largestValidSpacing(r, inequalityTol, margin, contactTolerance, finalTol)
+    if largest is None:
+        return None
+    N = int(np.ceil(r / largest))
+    while not clearanceErrorBudget(r, r / N, inequalityTol, margin, contactTolerance, finalTol)['ok']:
+        N += 1
+    return r / N
 
 
 def _budgetWarnings(budget: dict, spacing: float, r: float, flatEnds: bool, actual: bool = False,
@@ -520,7 +540,7 @@ def _budgetWarnings(budget: dict, spacing: float, r: float, flatEnds: bool, actu
     return out
 
 
-DEFAULT_MARGIN_RADII = 1e-3       # optimizeTreeLength's default clearance margin, in units of r
+DEFAULT_MARGIN_RADII = 0.0        # optimizeTreeLength's default clearance margin, in units of r
 DEFAULT_FEASIBLE_WITHIN = 20      # outer steps a collision-avoiding run may take to become feasible
 
 
@@ -543,11 +563,17 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     ignoreInitialOverlaps go to it).  The clearance treats tubes as
     round-ended, so it is slightly conservative next to flat ends.  Without
     it, collisions are not checked.  With it:
-    - margin defaults to DEFAULT_MARGIN_RADII * r (1e-3 r): the optimizer
-      accepts clearances down to -inequality_tol (1e-4) on the sampled center
-      lines, which are within spacing^2 / (8 r) (3e-4 r) of the true ones, and
-      KinematicTree counts an overlap beyond CONTACT_TOLERANCE (1e-4 r) as a
-      collision (a run with margin 0 ended at -1.1e-4 r, one collision);
+    - margin defaults to DEFAULT_MARGIN_RADII * r (0), so exact contacts (a
+      link's U-turn alongside its parent joint, clearance 0) are feasible
+      (any margin <= inequality_tol is);
+    - spacing defaults to defaultSpacing: the sample spacing for which the
+      clearance error budget (clearanceErrorBudget: chord and near-parallel
+      sampling errors, the overlap the optimizer accepts, the rebuild) fits
+      within KinematicTree's CONTACT_TOLERANCE, so a result the optimizer
+      accepts passes KinematicTree's check (r/20 at the defaults).  The budget
+      is checked before the run (with a given spacing too) and after it, with
+      the largest spacing in the final state (run.clearanceBudget), with a
+      warning if it fails;
     - stopping defaults to DEFAULT_STOPPING plus
       FeasibleWithin(DEFAULT_FEASIBLE_WITHIN): a start that cannot be made
       collision-free (tubes passing through each other) is given up after 20
@@ -636,15 +662,22 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     if avoidCollisions:
         marginGiven = margin is not None
         margin = DEFAULT_MARGIN_RADII * tree.r if margin is None else margin
-        clearanceOptions = dict(configurations=configurations, margin=margin, cutoff=cutoff, spacing=spacing,
-                                ignoreInitialOverlaps=ignoreInitialOverlaps, flatEnds=flatEnds)
-        inequality, clearance = clearanceInequality(tree, configurations, margin, cutoff, spacing,
-                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds)
         # the clearance error budget (clearanceErrorBudget), before and after
         budgetArgs = dict(r=tree.r, inequalityTol=optimizeKwargs.get('inequality_tol', 1e-4), margin=margin,
                           contactTolerance=tree.CONTACT_TOLERANCE * tree.r,
                           finalTol=optimizeKwargs.get('final_tol', 1e-5) or 0.0)
-        nominal = tree.r / 20 if spacing is None else spacing
+        if spacing is None:                         # derived from the budget (defaultSpacing)
+            spacing = defaultSpacing(**budgetArgs)
+            if spacing is None:
+                spacing = tree.r / 20
+                warnings.warn("optimizeTreeLength: no sample spacing satisfies the clearance error budget "
+                              "(inequality_tol - margin + final_tol exceeds the contact tolerance); using r/20",
+                              RuntimeWarning, stacklevel=2)
+        nominal = spacing
+        clearanceOptions = dict(configurations=configurations, margin=margin, cutoff=cutoff, spacing=spacing,
+                                ignoreInitialOverlaps=ignoreInitialOverlaps, flatEnds=flatEnds)
+        inequality, clearance = clearanceInequality(tree, configurations, margin, cutoff, spacing,
+                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds)
         for message in _budgetWarnings(clearanceErrorBudget(spacing=nominal, **budgetArgs), nominal, tree.r, flatEnds,
                                        marginGiven=marginGiven):
             warnings.warn(f"optimizeTreeLength: {message}", RuntimeWarning, stacklevel=2)

@@ -37,9 +37,10 @@ def checkValid(label, tree, run, configurations):
     assert run.collisions == [0] * len(configurations), f"{label}: collisions {run.collisions}"
     reference = referenceClearances(tree, configurations, buildTreeClearance(tree, configurations)[2])
     smallest = reference[np.isfinite(reference)].min()
-    # the default margin (1e-3 r) less the optimizer's tolerance (1e-4) and the
-    # sampling error (2 x 3e-4 r at the default spacing)
+    # the clearance error budget (dubinsGradientDescent.clearanceErrorBudget)
+    # keeps the exact clearance within KinematicTree's contact tolerance
     assert smallest > -tree.CONTACT_TOLERANCE * tree.r, f"{label}: exact clearance {smallest:.2e}"
+    assert run.clearanceBudget['ok'], f"{label}: clearance error budget {run.clearanceBudget}"
     condition = run.tree_after.condition_error_norm()
     assert condition < 1e-4, f"{label}: node condition error {condition:.2e}"
     return smallest

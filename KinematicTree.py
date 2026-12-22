@@ -1188,8 +1188,11 @@ class KinematicTree(Generic[F]):
     # after it are exactly 2r apart and touch along a line). It's slightly below 0 to absorb the error of the
     # geometry in an exact touch: the CSC path solver places links about 1e-5 r off (7.3e-6 r in a constructed
     # U-turn alongside a joint), so it was raised from 1e-9 on 2026-11-26. Sampling error is removed by
-    # refining each sampled minimum (refinedMinimum).
-    CONTACT_TOLERANCE = 1e-4
+    # refining each sampled minimum (refinedMinimum). Raised to 6e-4 on 2026-12-22 so that it also covers the
+    # error budget of the gradient-descent optimizer's clearance (dubinsGradientDescent.clearanceErrorBudget:
+    # sampled center lines at spacing r/20, 5.8e-4 r at most; see NEWGD_HANDOFF.md, "Clearance accuracy"):
+    # physically negligible (6 um for r = 1 cm), and one shared definition of contact.
+    CONTACT_TOLERANCE = 6e-4
 
     @staticmethod
     def refinedMinimum(tube, points, dists, other, spacing, fullCount=None, refineFrom=-np.inf, maxCandidates=5, start=0):
