@@ -283,6 +283,15 @@ close up with KinematicTree's verdict on it.  What was found:
   continues to the first collision-free check.  On seed5 that finds state
   59 (collision-free between a colliding start and later collisions),
   which only the linear scan found before (540 evaluations, 37 s).
+- **Combined strategy (`start='auto'`, not the default):** one length-only
+  run; two-stage from its result rebuilt as a tree (with a clearance built
+  on that tree); if that gives up, the periodic search along the same
+  length-only run and the run from its state; if none, direct.
+  `run.strategy`, `run.attempts`.  Two-stage from the length-only run's final
+  *state* (`q_initial`) instead of the rebuilt tree ended elsewhere (seed1:
+  20.853 against 20.533): rebuilding re-parameterizes edges and node
+  anchors, and the optimizer takes another path.  The overnight benchmark
+  (`benchmarkCollisionAvoidance.py`) compares it with the single strategies.
 - **BLAS threads:** on this machine (22 threads) complete QR and SVD of
   ~60x100 matrices are 50-400x slower with multithreaded OpenBLAS; the
   projected step's QR then takes 12 ms instead of 0.7 ms.  The clearance
@@ -313,9 +322,8 @@ conditions <= 1e-6):
   1e-3 r; the local minimum reached depends strongly on the path taken.
 
 ## Next steps
-1. **Combined strategy:** try two-stage first and fall back to the search
-   (which falls back to direct) when it gives up; on the comparison that is
-   the best of every column.  Possibly the default for `avoidCollisions`.
+1. **Default strategy:** `start='auto'` exists; decide from the benchmark
+   whether it should be the default for `avoidCollisions`.
 2. **Fragility:** understand seed5 (40.1 vs 64.0 for margins 0 and 1e-3 r),
    e.g. several margins or perturbed starts, before comparing with PSO.
 3. **Compare with PSO** on the comparison trees, with the same checks

@@ -8,7 +8,7 @@ optimizer's own numbers: KinematicTree.detectCollisions in every configuration
 (test_tubeClearance.referenceClearances), and the node conditions on the
 returned PathTree.
 
-Run: python test_collisionAvoidance.py  (about 1-2 minutes)
+Run: python test_collisionAvoidance.py  (about 1-2 minutes; --slow adds a 4-minute test)
 """
 import os
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
@@ -161,6 +161,31 @@ def testSearchStart():
             f"{run.tree_after.edge_length():.2f}; smallest exact clearance {smallest:.1e}")
 
 
+def testAutoTwoStage():
+    """start='auto' where two-stage works: one length-only run, then the
+    collision-avoiding run from its result, valid, and no fallback."""
+    tree = randomTree(1, 5, 0.5)
+    configurations = randomConfigurations(tree, 3, seed=7)
+    result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations, start='auto')
+    smallest = checkValid("seed1 auto", result, run, configurations)
+    assert run.strategy == 'twoStage' and len(run.attempts) == 1, run.attempts
+    return f"two-stage: links {run.tree_after.edge_length():.3f}; smallest exact clearance {smallest:.1e}"
+
+
+def testAutoFallback():
+    """(slow, about 4 min: run with --slow) start='auto' where two-stage gives
+    up (seed8: the length-only result has tubes through each other): it falls
+    back to the periodic search and returns a valid result from there."""
+    tree = randomTree(8, 7, 0.5)
+    configurations = randomConfigurations(tree, 3, seed=7)
+    result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations, start='auto')
+    smallest = checkValid("seed8 auto", result, run, configurations)
+    assert [a[0] for a in run.attempts] == ['twoStage', 'search'], run.attempts
+    assert run.strategy == 'search' and run.search.index is not None
+    return (f"two-stage gave up ({run.attempts[0][1][:40]}...); from state {run.search.index}: links "
+            f"{run.tree_after.edge_length():.3f}; smallest exact clearance {smallest:.1e}")
+
+
 def testUnrepairableStartGivesUp():
     """From a length-only result with tubes through each other (clearance
     -1.5 r), no state becomes feasible: the run gives up (after
@@ -191,7 +216,9 @@ def testUnrepairableStartGivesUp():
 
 if __name__ == '__main__':
     tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testSearchStart,
-             testUnrepairableStartGivesUp]
+             testAutoTwoStage, testUnrepairableStartGivesUp]
+    if '--slow' in sys.argv:
+        tests.append(testAutoFallback)
     failed = 0
     for test in tests:
         start = time.time()

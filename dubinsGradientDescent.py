@@ -516,6 +516,16 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
       a boundary, not necessarily the last collision-free state.  If the
       first recorded state already collides, the run starts from the tree.
       run.search records what was found (see searchCollisionFree).
+    - 'auto': two-stage first (the collision-avoiding run from the
+      length-only result, which separates overlapping tubes when they do not
+      pass through each other); if that gives up (not converged), the
+      periodic search along the same length-only run, and the run from the
+      state it finds; if there is none, from the tree.  On six random trees
+      two-stage was the shortest whenever it worked (4 of 6) and gave up
+      quickly where it did not.
+    run.strategy is the strategy whose result is returned ('twoStage',
+    'search' or 'direct'), run.attempts every run made as (strategy,
+    message, link length).
 
     checkCollisions (default: avoidCollisions): run KinematicTree's own
     detectCollisions on the result in every configuration (about 0.2-0.4 s
@@ -526,8 +536,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     NewGD's sweeps (experiments.BASE_KWARGS), rather than optimize_tree's
     500, which stops random 5-7 joint trees well before they converge."""
     optimizeKwargs.setdefault('max_iter_before_final_pass', 50000)
-    if start not in ('tree', 'search'):
-        raise ValueError(f"start must be 'tree' or 'search', got {start!r}")
+    if start not in ('tree', 'search', 'auto'):
+        raise ValueError(f"start must be 'tree', 'search' or 'auto', got {start!r}")
     if configurations is None:
         configurations = [[joint.state for joint in tree.Joints]]
     pathTree = toPathTree(tree, rootOnAxis)
@@ -540,14 +550,37 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
         constrained['inequality'] = inequality
         constrained.setdefault('max_inequality_violation', tree.r / 2)
         constrained.setdefault('stopping', DEFAULT_STOPPING + (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),))
-        if start == 'search':
+        attempts = []                               # (strategy, message, link length) of each run
+        run = None
+        if start in ('search', 'auto'):
             lengthRun = optimize_tree(pathTree, **optimizeKwargs)
+        if start == 'auto':
+            # two-stage: from the length-only result rebuilt as a tree (and a
+            # clearance built on it: its model's node variables have other
+            # anchors).  (From the length-only run's final state instead,
+            # q_initial, seed1 ended at 20.853 rather than 20.533: the
+            # rebuilt tree's edges and anchors are parameterized afresh, and
+            # the optimizer takes another path.)
+            shortTree = fromPathTree(tree, lengthRun.tree_after)
+            shortInequality, _ = clearanceInequality(shortTree, configurations, margin, cutoff, spacing,
+                                                     ignoreInitialOverlaps, rootOnAxis)
+            run = optimize_tree(toPathTree(shortTree, rootOnAxis), **{**constrained, 'inequality': shortInequality})
+            attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))
+            if not run.result.converged:
+                run = None                          # gave up: fall back to the search
+        if run is None and start in ('search', 'auto'):
             searchInfo = searchCollisionFree(lengthRun, inequality,
-                                             constrained.get('inequality_tol', 1e-4), search,
+                                             constrained.get('inequality_tol', 1e-4),
+                                             'periodic' if start == 'auto' else search,
                                              clearance, checkEvery)
             if searchInfo.index is not None:
-                constrained['q_initial'] = searchInfo.q
-        run = optimize_tree(pathTree, **constrained)
+                run = optimize_tree(pathTree, **constrained, q_initial=searchInfo.q)
+                attempts.append(('search', run.result.message, run.tree_after.edge_length()))
+        if run is None:                             # from the tree as given
+            run = optimize_tree(pathTree, **constrained)
+            attempts.append(('direct', run.result.message, run.tree_after.edge_length()))
+        run.strategy = attempts[-1][0]
+        run.attempts = attempts
     else:
         run = optimize_tree(pathTree, **optimizeKwargs)
     if searchInfo is not None:
