@@ -12,9 +12,9 @@ Open problems: "Known issues" and "Next steps" at the end.
 - **Here it is the git submodule `external/DubinsPathOptimization`**
   (pinned at `9668650`, the NewGD branch `inequality-constraints`:
   inequality constraints, giving up on unreachable feasible sets, starting
-  from a recorded state, recording and resuming; not yet pushed or merged
-  into NewGD's `main`; push it before pushing a KinegamiPython commit that
-  pins it), installed into `.venv` in editable mode as the
+  from a recorded state, recording and resuming; pushed 2026-12-22, not
+  merged into NewGD's `main`; push it before pushing a KinegamiPython commit
+  that pins a newer commit of it), installed into `.venv` in editable mode as the
   package `dubins_gd` (`requirements.txt` has
   `-e ./external/DubinsPathOptimization`).  After `git pull` in the
   submodule, commit the new pin here.
@@ -443,12 +443,17 @@ writing):
   20.545); seed3 direct 29.83 (30.25 direct, 25.33); seed11 direct 20.798
   (20.888, 19.10); seed8 direct 63.35 (64.11, 27.03).  Flat ends help a
   little but do not escape the local minima PSO avoids.
-- **Open issue:** seed103 flat two-stage converged as feasible, yet its
-  rebuilt result has flat clearance -0.0102 (exact -0.0099) for Link 5 vs
-  Link 8 in configuration 1, one KinematicTree collision (the safety net
-  warned).  The clearance the optimizer evaluated (built on the start tree:
-  frozen sample counts, the flat search's neighbourhood crop) must have
-  missed it; to investigate before flat ends can be a default.
+- **seed103 (resolved 2026-12-22):** the flat two-stage converged as
+  feasible, yet its rebuilt result had flat clearance -0.0102 r for Link 5
+  vs Link 8 in configuration 1, one KinematicTree collision.  Link 8 had
+  length 0 in the start tree (the length-only result) and grew to 2.28
+  during the run, keeping its 2 samples: the near-parallel search miss at a
+  spacing of over r (see "Clearance accuracy").  On the sampling fixes
+  (straights resampled as they grow; `save/seed103/rerunNew.py`, record
+  `save/seed103/record_new`), with the new defaults: 31.47 (was 50.18 with
+  the overlap; the best valid result before, flat direct, 48.27), 405 s,
+  converged, no KinematicTree collision in any configuration, smallest flat
+  clearance -3.9e-5 r, the budget met at the final spacing r/20.
 
 ## Run records: inspect any state, resume a stopped run (`runRecord.py`, 2026-12-22)
 - `optimizeTreeLength` records every call by default (`record=True`; `False`
@@ -650,9 +655,9 @@ Gradient-descent integration only; Kinegami's own known issues are in
   7.5x slower (median), two-stage gives up more often with them, their own
   approximation error (-5.7e-3 to +3.6e-3 r in `testFlatEnds`) is outside
   the error budget, KinematicTree's end-to-end exemption is not modelled,
-  and seed103's flat two-stage ended with a -0.0102 r overlap the optimizer
-  did not see (see "Flat end caps in optimization": being rechecked on the
-  sampling fixes).
+  and they are measured on the polylines, so a later spacing change would
+  need their error rechecked (seed103's flat overlap was a sampling bug,
+  fixed: see "Flat end caps in optimization").
 - **Evaluation cost** is mostly fixed per pair (k-d queries, preparing each
   object per configuration), so coarser sampling saves little; the error
   budget fixes the spacing at r/20 anyway.
@@ -675,8 +680,8 @@ In the order planned:
    at the lowest time; margin 0 lets two-stage succeed more often), and
    whether to return the length-only result when it already passes
    KinematicTree's check (cheap: one detectCollisions per configuration).
-3. **Flat end caps:** confirm seed103 on the sampling fixes, bound their
-   approximation error for the budget, model the end-to-end exemption,
+3. **Flat end caps:** bound their approximation error for the budget,
+   model the end-to-end exemption,
    find out why two-stage gives up more often with them, and speed up the
    per-pair work; then decide the default.
 4. **Many more trees** (larger and more varied benchmarks) to understand
@@ -685,7 +690,7 @@ In the order planned:
    The user's current guess: run gradient descent to a local minimum, then
    PSO to try to escape to a lower one.
 6. **NewGD:** merge `inequality-constraints` into NewGD's `main` (after
-   review), and push both repositories.
+   review; both branches are pushed).
 7. Smaller items: a retention policy for `save/runs/`; checking collisions
    during the length-only run instead of afterwards (the periodic search
    would save 3-7 s per call); per-pair evaluation cost.

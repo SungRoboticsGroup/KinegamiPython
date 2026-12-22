@@ -7,6 +7,7 @@ Known bugs and limitations that haven't been fixed yet. Each entry describes wha
 - [`test_collision_free_configs.py` uses joint classes that no longer exist](#test_collision_free_configspy-uses-joint-classes-that-no-longer-exist)
 - [`LinkCSC.sdf` underestimates distances outside a bend](#linkcscsdf-underestimates-distances-outside-a-bend)
 - [`LinkCSC` drops turns below `EPSILON`, and its path error can exceed the contact tolerance](#linkcsc-drops-turns-below-epsilon-and-its-path-error-can-exceed-the-contact-tolerance)
+- [Collision checks pass an array angle to spatialmath (NumPy deprecation)](#collision-checks-pass-an-array-angle-to-spatialmath-numpy-deprecation)
 
 Issues of the gradient-descent optimizer integration (`dubinsGradientDescent.py`, `tubeClearance.py`) are listed in [NEWGD_HANDOFF.md](NEWGD_HANDOFF.md), "Known issues".
 
@@ -152,4 +153,19 @@ An exact distance to a torus section (closest point on the arc's circle, then th
 
 ### Suggested fix
 Build elbows for any nonzero turn (or tie `EPSILON` to the geometry's accuracy), and tighten the CSC solver's tolerance to well below `CONTACT_TOLERANCE`, or raise the tolerance to the path accuracy.
+
+---
+
+## Collision checks pass an array angle to spatialmath (NumPy deprecation)
+
+**Type:** future breakage.
+
+### What happens
+`KinematicTree.detectCollisions` on a tree after `setConfiguration` (seen on an optimized tree, `save/seed103/twoStage_new.tree`) emits NumPy's `DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated`, once per joint frame computed. The path: `collisionObjectIntervals` → `JointHalf.length` → `Joint.DistalDubinsFrame` → `DistalFrame` → `StateTransformationFromNeutral` → `Revolute.stateChangeTransformation` → `geometryHelpers.RotationAboutLine` → spatialmath `SO3.AngleAxis`, which calls `math.sin` on an angle that is a 1-element array rather than a scalar.
+
+### Scope
+Harmless with the installed NumPy (1.26); a future NumPy turns it into an error, which would break every collision check. The joint states themselves are scalars after `setConfiguration`, so the array comes from the state change or the neutral state the transformation subtracts.
+
+### Suggested fix
+Find where the angle becomes an array (likely a state or neutral state stored as an array, e.g. after loading a saved tree) and make it a float there, or convert with `float(...)` in `RotationAboutLine`.
 
