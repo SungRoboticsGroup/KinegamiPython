@@ -12,7 +12,7 @@ Compare ways of optimizing link length on random trees, each checked for validit
                   binary search back to it, for the first collision
 
 Usage:
-    python compareCollisionAvoidance.py [tree labels ...] [--configs N] [--seed S]
+    python compareCollisionAvoidance.py [tree labels ...] [--configs N] [--seed S] [--flat-ends] [--out DIR]
 
 Trees are test_dubinsGradientDescent.randomTree, labeled seed<seed>_<joints>joints
 (default: the six below); configurations are each tree's current one plus N random ones
@@ -55,6 +55,7 @@ from tubeClearance import buildTreeClearance
 TREES = {f"seed{seed}_{n}joints": (seed, n, branching)
          for seed, n, branching in [(0, 4, 0.0), (1, 5, 0.5), (3, 7, 0.7), (11, 6, 0.5), (5, 6, 0.3), (8, 7, 0.5)]}
 OUT = os.path.join('save', 'collisionAvoidance', 'compare')
+FLAT = False
 
 
 def check(tree, run, configurations, seconds):
@@ -80,7 +81,12 @@ def main():
     parser.add_argument('labels', nargs='*', default=list(TREES))
     parser.add_argument('--configs', type=int, default=3)
     parser.add_argument('--seed', type=int, default=7)
+    parser.add_argument('--flat-ends', action='store_true', help='collision-avoiding runs with flatEnds=True')
+    parser.add_argument('--out', default=None)
     args = parser.parse_args()
+    global OUT, FLAT
+    OUT = args.out or OUT
+    FLAT = args.flat_ends
     os.makedirs(OUT, exist_ok=True)
 
     for label in args.labels:
@@ -98,19 +104,21 @@ def main():
         short.save(os.path.join(OUT, f"{label}_lengthOnly.tree"), saveDir=False)
 
         start = time.time()
-        result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations)
+        result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations,
+                                         flatEnds=FLAT)
         print('   two-stage     ', check(result, run, configurations, lengthOnlySeconds + time.time() - start),
               flush=True)
         result.save(os.path.join(OUT, f"{label}_twoStage.tree"), saveDir=False)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations)
+        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+                                         flatEnds=FLAT)
         print('   direct        ', check(result, run, configurations, time.time() - start), flush=True)
         result.save(os.path.join(OUT, f"{label}_direct.tree"), saveDir=False)
 
         start = time.time()
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         start='search')
+                                         start='search', flatEnds=FLAT)
         found = run.search
         where = ("none collision-free" if found.index is None else
                  f"state {found.index}/{found.states}, length {found.length:.2f}")
@@ -120,7 +128,7 @@ def main():
 
         start = time.time()
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         start='search', search='periodic')
+                                         start='search', search='periodic', flatEnds=FLAT)
         found = run.search
         where = ("none collision-free" if found.index is None else
                  f"state {found.index}/{found.states}, length {found.length:.2f}")

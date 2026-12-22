@@ -4,6 +4,7 @@ Benchmark of collision-avoiding link-length optimization on many random trees.
 Usage:
     python benchmarkCollisionAvoidance.py [--trees 25] [--first-seed 100] [--workers 8] [--out DIR]
     python benchmarkCollisionAvoidance.py --plot [--out DIR]
+    python benchmarkCollisionAvoidance.py --flat-ends --out save/overnight/benchmarkFlat
 
 For each tree (test_dubinsGradientDescent.randomTree with seed s, 4-8 joints and a
 branching probability chosen from the seed) and its configurations (current + 3 random,
@@ -20,6 +21,11 @@ Checks per result: total link length; time (wall, single-threaded BLAS); converg
 the stop message; node condition error on the returned PathTree; the smallest exact
 clearance over every pair KinematicTree checks in every configuration
 (test_tubeClearance.referenceClearances); KinematicTree.detectCollisions per configuration.
+
+--flat-ends: the collision-avoiding variants measure clearances with flat end caps
+(optimizeTreeLength(flatEnds=True)); minClearance is still the round-ended exact
+clearance (it can be negative where only round caps overlap, which KinematicTree
+accepts), so judge validity by the collision counts.
 
 Trees run in parallel worker processes; each finished tree is appended to
 DIR/results.jsonl (so an interrupted run keeps what it finished; rerunning skips trees
@@ -76,14 +82,14 @@ def measure(result, run, configurations, seconds):
                 states=len(r.path_length_history))
 
 
-def runTree(seed, out):
+def runTree(seed, out, flatEnds=False):
     from dubinsGradientDescent import optimizeTreeLength
     from test_dubinsGradientDescent import randomTree
     from test_tubeClearance import randomConfigurations
     warnings.simplefilter('ignore')
     joints, branching = treeSpec(seed)
     label = f"seed{seed}_{joints}joints"
-    record = dict(seed=seed, label=label, joints=joints, branching=branching)
+    record = dict(seed=seed, label=label, joints=joints, branching=branching, flatEnds=flatEnds)
     try:
         tree = randomTree(seed, joints, branching)
         configurations = randomConfigurations(tree, 3, seed=7)
@@ -103,18 +109,20 @@ def runTree(seed, out):
         save('lengthOnly', short)
 
         start = time.time()
-        result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations)
+        result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations,
+                                         flatEnds=flatEnds)
         record['twoStage'] = measure(result, run, configurations, lengthSeconds + time.time() - start)
         save('twoStage', result)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations)
+        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+                                         flatEnds=flatEnds)
         record['direct'] = measure(result, run, configurations, time.time() - start)
         save('direct', result)
 
         start = time.time()
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         start='search', search='periodic')
+                                         start='search', search='periodic', flatEnds=flatEnds)
         record['periodic'] = measure(result, run, configurations, time.time() - start)
         found = run.search
         record['periodic'].update(searchIndex=found.index, searchStates=found.states,
@@ -146,7 +154,7 @@ def run(args):
     seeds = [s for s in range(args.first_seed, args.first_seed + args.trees) if s not in done]
     print(f"{len(seeds)} trees to run ({len(done)} already in {path}), {args.workers} workers", flush=True)
     with multiprocessing.get_context('fork').Pool(args.workers) as pool:
-        for record in pool.imap_unordered(_runTree, [(s, args.out) for s in seeds]):
+        for record in pool.imap_unordered(_runTree, [(s, args.out, args.flat_ends) for s in seeds]):
             with open(path, 'a') as f:
                 f.write(json.dumps(record) + '\n')
             status = 'ERROR' if 'error' in record else ' '.join(
@@ -246,6 +254,7 @@ def main():
     parser.add_argument('--workers', type=int, default=8)
     parser.add_argument('--out', default=OUT)
     parser.add_argument('--plot', action='store_true')
+    parser.add_argument('--flat-ends', action='store_true')
     args = parser.parse_args()
     plot(args) if args.plot else run(args)
 

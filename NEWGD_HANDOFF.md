@@ -416,6 +416,30 @@ every gradient-descent strategy ends in a poor local minimum; gradient
 descent takes seconds to minutes on one core.  (seed1's PSO run overlapped
 the end of the flat-ends benchmark; times slightly affected.)
 
+## Flat end caps in optimization (2026-12-22, overnight)
+`benchmarkCollisionAvoidance.py --flat-ends` on the benchmark trees (24 of
+25 finished; `save/overnight/benchmarkFlat/summary.md`, `lengths.png`) and
+`compareCollisionAvoidance.py --flat-ends` on the six comparison trees
+(`save/overnight/compareFlat*`; some runs still going at the time of
+writing):
+- `start='auto'` with flat ends vs round ends, 23 trees valid in both:
+  shorter on 11 (down to 0.62x, seed101 32.3 -> 20.0), the same on 11,
+  longer on 1 (seed104, 1.89x: flat two-stage gave up and the fallback
+  ended long); median time 7.5x (up to 95x): flatEnds' per-pair Python work
+  dominates optimization (direct runs ~1000-4500 s vs 30-250 s).
+- Two-stage gives up much more often with flat ends (seed3, seed5, seed8,
+  seed11, seed104, seed113, seed115), so the fallback runs more.
+- Six comparison trees, flat (round, PSO): seed1 two-stage 20.474 (20.533,
+  20.545); seed3 direct 29.83 (30.25 direct, 25.33); seed11 direct 20.798
+  (20.888, 19.10); seed8 direct 63.35 (64.11, 27.03).  Flat ends help a
+  little but do not escape the local minima PSO avoids.
+- **Open issue:** seed103 flat two-stage converged as feasible, yet its
+  rebuilt result has flat clearance -0.0102 (exact -0.0099) for Link 5 vs
+  Link 8 in configuration 1, one KinematicTree collision (the safety net
+  warned).  The clearance the optimizer evaluated (built on the start tree:
+  frozen sample counts, the flat search's neighbourhood crop) must have
+  missed it; to investigate before flat ends can be a default.
+
 ## Next steps
 1. **Default strategy:** `start='auto'` was shortest on 22 of 25 benchmark
    trees at the lowest time; decide whether it should be the default, and
@@ -428,9 +452,10 @@ the end of the flat-ends benchmark; times slightly affected.)
    PSO's result (a polish), or use PSO-like global moves (z-axis flips,
    re-parameterized restarts) around gradient descent.  (Correction: PSO's
    optimizeTree defaults to power 1, plain lengths.)
-4. **Flat end caps in optimization:** `flatEnds=True` exists and is
-   validated; compare it in optimization (see the overnight progress log),
-   then decide the default.
+4. **Flat end caps in optimization:** fix the seed103 discrepancy (above),
+   then make the flat-end correction fast (vectorize the per-pair work) and
+   find out why two-stage gives up more often with it; then decide the
+   default.
 5. The periodic search checks the recorded descent afterwards; checking
    during the length-only run (stopping it at the first collision) would
    save the rest of that run (3-7 s on 4-7 joints), if it ever matters.
