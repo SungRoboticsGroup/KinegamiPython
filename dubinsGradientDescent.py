@@ -471,7 +471,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                        cutoff: Optional[float] = None, spacing: Optional[float] = None,
                        ignoreInitialOverlaps: bool = False, checkCollisions: Optional[bool] = None,
                        start: str = 'tree', search: str = 'binary', checkEvery='auto',
-                       flatEnds: bool = False, **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
+                       flatEnds: bool = False, record=True, checkpointEvery: Optional[int] = None,
+                       **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
     every joint on its axis of motion.  Returns the optimized copy and
@@ -539,16 +540,45 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
 
     The iteration budget max_iter_before_final_pass defaults to 50000, as in
     NewGD's sweeps (experiments.BASE_KWARGS), rather than optimize_tree's
-    500, which stops random 5-7 joint trees well before they converge."""
+    500, which stops random 5-7 joint trees well before they converge.
+
+    record (default True): record the call and each optimize_tree run in it
+    (runRecord.py) in a new directory under runRecord.DEFAULT_RECORD_ROOT
+    (save/runs, or $KINEGAMI_RUN_DIR), or in the directory record names: if
+    that directory already holds a record of this call, finished runs are
+    loaded and a stopped one resumes from its last checkpoint
+    (runRecord.resumeRun does this).  False: no record.  checkpointEvery: a
+    checkpoint of the optimizer's state every this many outer steps
+    (default runRecord.DEFAULT_CHECKPOINT_EVERY); each step's history is
+    recorded regardless.  run.record is the directory (None without one);
+    run.recordingSeconds / recordingCpuSeconds the time spent recording,
+    which run.cpu_seconds leaves out."""
     optimizeKwargs.setdefault('max_iter_before_final_pass', 50000)
     if start not in ('tree', 'search', 'auto'):
         raise ValueError(f"start must be 'tree', 'search' or 'auto', got {start!r}")
     if configurations is None:
         configurations = [[joint.state for joint in tree.Joints]]
+    recorder = None
+    if record:
+        from runRecord import Recorder, newRecordDirectory
+        recorder = Recorder(newRecordDirectory() if record is True else record, checkpointEvery)
+        recorder.saveCall(dict(tree=tree, rootOnAxis=rootOnAxis, avoidCollisions=avoidCollisions,
+                               configurations=configurations, margin=margin, cutoff=cutoff, spacing=spacing,
+                               ignoreInitialOverlaps=ignoreInitialOverlaps, checkCollisions=checkCollisions,
+                               start=start, search=search, checkEvery=checkEvery, flatEnds=flatEnds,
+                               optimizeKwargs=dict(optimizeKwargs)))
+
+    def runStage(name, startTree, stagePathTree, kwargs, q_initial=None, clearanceOptions=None):
+        if recorder is None:
+            return optimize_tree(stagePathTree, q_initial=q_initial, **kwargs)
+        return recorder.stage(name, startTree, rootOnAxis, stagePathTree, kwargs, q_initial, clearanceOptions)
+
     pathTree = toPathTree(tree, rootOnAxis)
     searchInfo = None
     if avoidCollisions:
         margin = DEFAULT_MARGIN_RADII * tree.r if margin is None else margin
+        clearanceOptions = dict(configurations=configurations, margin=margin, cutoff=cutoff, spacing=spacing,
+                                ignoreInitialOverlaps=ignoreInitialOverlaps, flatEnds=flatEnds)
         inequality, clearance = clearanceInequality(tree, configurations, margin, cutoff, spacing,
                                                     ignoreInitialOverlaps, rootOnAxis, flatEnds)
         constrained = dict(optimizeKwargs)
@@ -558,7 +588,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
         attempts = []                               # (strategy, message, link length) of each run
         run = None
         if start in ('search', 'auto'):
-            lengthRun = optimize_tree(pathTree, **optimizeKwargs)
+            lengthRun = runStage('lengthOnly', tree, pathTree, optimizeKwargs)
         if start == 'auto':
             # two-stage: from the length-only result rebuilt as a tree (and a
             # clearance built on it: its model's node variables have other
@@ -569,7 +599,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
             shortTree = fromPathTree(tree, lengthRun.tree_after)
             shortInequality, _ = clearanceInequality(shortTree, configurations, margin, cutoff, spacing,
                                                      ignoreInitialOverlaps, rootOnAxis, flatEnds)
-            run = optimize_tree(toPathTree(shortTree, rootOnAxis), **{**constrained, 'inequality': shortInequality})
+            run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis),
+                           {**constrained, 'inequality': shortInequality}, clearanceOptions=clearanceOptions)
             attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))
             if not run.result.converged:
                 run = None                          # gave up: fall back to the search
@@ -579,15 +610,16 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                                              'periodic' if start == 'auto' else search,
                                              clearance, checkEvery)
             if searchInfo.index is not None:
-                run = optimize_tree(pathTree, **constrained, q_initial=searchInfo.q)
+                run = runStage('search', tree, pathTree, constrained, q_initial=searchInfo.q,
+                               clearanceOptions=clearanceOptions)
                 attempts.append(('search', run.result.message, run.tree_after.edge_length()))
         if run is None:                             # from the tree as given
-            run = optimize_tree(pathTree, **constrained)
+            run = runStage('direct', tree, pathTree, constrained, clearanceOptions=clearanceOptions)
             attempts.append(('direct', run.result.message, run.tree_after.edge_length()))
         run.strategy = attempts[-1][0]
         run.attempts = attempts
     else:
-        run = optimize_tree(pathTree, **optimizeKwargs)
+        run = runStage('single', tree, pathTree, optimizeKwargs)
     if searchInfo is not None:
         run.search = searchInfo
     result = fromPathTree(tree, run.tree_after)
@@ -601,4 +633,9 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
             warnings.warn(f"optimizeTreeLength: the result collides in {sum(c > 0 for c in run.collisions)} of "
                           f"{len(configurations)} configurations (collisions per configuration: {run.collisions}; "
                           f"{run.result.message})", RuntimeWarning, stacklevel=2)
+    run.record = None if recorder is None else recorder.directory
+    if recorder is not None:
+        recorder.finish(run, result)
+    run.recordingSeconds = 0.0 if recorder is None else recorder.seconds
+    run.recordingCpuSeconds = 0.0 if recorder is None else recorder.cpuSeconds
     return result, run

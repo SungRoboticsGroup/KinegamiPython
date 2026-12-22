@@ -63,7 +63,7 @@ def runJob(job):
         start = time.time()
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
                                          margin=job['margin'] * tree.r, **kwargs)
-        record.update(measure(result, run, configurations, time.time() - start))
+        record.update(measure(result, run, configurations, (time.time() - start - run.recordingSeconds)))
     except Exception:
         record['error'] = traceback.format_exc()
     return record

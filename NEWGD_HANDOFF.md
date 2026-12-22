@@ -440,6 +440,43 @@ writing):
   frozen sample counts, the flat search's neighbourhood crop) must have
   missed it; to investigate before flat ends can be a default.
 
+## Run records: inspect any state, resume a stopped run (`runRecord.py`, 2026-12-22)
+- `optimizeTreeLength` records every call by default (`record=True`; `False`
+  turns it off) in a new directory under `save/runs/` (or
+  `$KINEGAMI_RUN_DIR`; the test suites send theirs to a temporary
+  directory): `call.pkl` (tree and arguments), `done.json`, and one folder
+  per `optimize_tree` run (`lengthOnly`, `twoStage`, `search`, `direct`,
+  `single`) with its start tree, configurations, clearance options,
+  `q_initial`, code versions, `steps.rec` and the finished `run.pkl`.
+- `steps.rec` is NewGD's `RunRecorder` (branch `inequality-constraints`,
+  `dubins_gd/recording.py`): every outer step's history entries (q
+  included) as the run goes (flushed at least every 2 s), and every
+  `checkpointEvery` steps (default 10) a checkpoint of the optimizer's whole
+  state (step size, stopping-rule counters and best states, divergence
+  guard, iteration counts, CPU so far).
+- Inspect: `view = runRecord.loadRun(dir)`; `stage = view.stages['twoStage']`;
+  `stage.q(k)`, `stage.tree(k)` (KinematicTree at state k),
+  `stage.inequality()` / `stage.clearance()` (rebuilt exactly as the
+  optimizer had them: g at a recorded state matches the record bit for
+  bit), `stage.evaluate(k)`.
+- Resume: `runRecord.resumeRun(dir)` (or the same call with `record=dir`):
+  finished stages load from `run.pkl`, a stopped one continues from its last
+  checkpoint and ends bit for bit as the uninterrupted run would have
+  (`run.result.resumed_from_step`).  A directory recording another call is
+  refused (fingerprints of the inputs).
+- Time spent recording is measured and left out: `TreeRun.cpu_seconds`
+  excludes it, and the scripts subtract `run.recordingSeconds` from their
+  wall-clock timings.  `measureRecordingOverhead.py`
+  (`save/recordingOverhead/summary.md`), 4 trees x 2 modes x 5 variants, all
+  results identical to unrecorded ones: 0.2-0.3% of a collision-avoiding
+  call (minutes long), about 1% of a length-only call (20-50 s), 4-7% of a
+  3 s call (mostly a fixed 0.1-0.2 s per call: git versions, pickling).
+  Checkpoints every step cost about the same CPU as every 10 but double
+  the record (seed3 auto: 8.3 vs 4.5 MB), hence the default 10.  (Total
+  CPU per call varied up to 2x between processes on the loaded machine, so
+  the exclusion is checked by construction, not by totals.)
+- Tests: `test_runRecord.py` (5), NewGD `tests/test_recording.py` (9).
+
 ## Next steps
 1. **Default strategy:** `start='auto'` was shortest on 22 of 25 benchmark
    trees at the lowest time; decide whether it should be the default, and
@@ -447,11 +484,11 @@ writing):
 2. **Margin:** seed5 shows the default margin (1e-3 r) can close a gap a
    smaller one (1e-4 r) leaves open; reconsider the default once flat end
    caps are in.
-3. **PSO vs gradient descent:** PSO escapes the local minima gradient
-   descent falls into (seed5, seed8).  Options: start gradient descent from
-   PSO's result (a polish), or use PSO-like global moves (z-axis flips,
-   re-parameterized restarts) around gradient descent.  (Correction: PSO's
-   optimizeTree defaults to power 1, plain lengths.)
+3. **PSO vs gradient descent:** deferred (user, 2026-12-22) until gradient
+   descent's issues are worked out and it has been tested on many more
+   trees.  The user's current guess: run gradient descent to a local
+   minimum, then PSO to try to escape to a lower one.  (PSO escapes the
+   minima gradient descent falls into on seed5 and seed8.)
 4. **Flat end caps in optimization:** fix the seed103 discrepancy (above),
    then make the flat-end correction fast (vectorize the per-pair work) and
    find out why two-stage gives up more often with it; then decide the

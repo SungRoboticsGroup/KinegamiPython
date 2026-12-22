@@ -21,6 +21,9 @@ Run: python test_tubeClearance.py
 """
 import copy
 import sys
+import os
+import tempfile
+os.environ.setdefault('KINEGAMI_RUN_DIR', tempfile.mkdtemp(prefix='kinegami_runs_'))   # run records
 import time
 
 import numpy as np

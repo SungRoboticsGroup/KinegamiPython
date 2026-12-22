@@ -99,21 +99,21 @@ def main():
 
         start = time.time()
         short, run = optimizeTreeLength(tree)
-        lengthOnlySeconds = time.time() - start
+        lengthOnlySeconds = (time.time() - start - run.recordingSeconds)
         print('   length only   ', check(short, run, configurations, lengthOnlySeconds), flush=True)
         short.save(os.path.join(OUT, f"{label}_lengthOnly.tree"), saveDir=False)
 
         start = time.time()
         result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations,
                                          flatEnds=FLAT)
-        print('   two-stage     ', check(result, run, configurations, lengthOnlySeconds + time.time() - start),
+        print('   two-stage     ', check(result, run, configurations, lengthOnlySeconds + (time.time() - start - run.recordingSeconds)),
               flush=True)
         result.save(os.path.join(OUT, f"{label}_twoStage.tree"), saveDir=False)
 
         start = time.time()
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
                                          flatEnds=FLAT)
-        print('   direct        ', check(result, run, configurations, time.time() - start), flush=True)
+        print('   direct        ', check(result, run, configurations, (time.time() - start - run.recordingSeconds)), flush=True)
         result.save(os.path.join(OUT, f"{label}_direct.tree"), saveDir=False)
 
         start = time.time()
@@ -122,7 +122,7 @@ def main():
         found = run.search
         where = ("none collision-free" if found.index is None else
                  f"state {found.index}/{found.states}, length {found.length:.2f}")
-        print('   search        ', check(result, run, configurations, time.time() - start),
+        print('   search        ', check(result, run, configurations, (time.time() - start - run.recordingSeconds)),
               f"[{where}, {found.evaluations} evaluations]", flush=True)
         result.save(os.path.join(OUT, f"{label}_search.tree"), saveDir=False)
 
@@ -132,7 +132,7 @@ def main():
         found = run.search
         where = ("none collision-free" if found.index is None else
                  f"state {found.index}/{found.states}, length {found.length:.2f}")
-        print('   periodic      ', check(result, run, configurations, time.time() - start),
+        print('   periodic      ', check(result, run, configurations, (time.time() - start - run.recordingSeconds)),
               f"[{where}, {found.evaluations} evaluations, {len(found.checked)} checks, "
               f"{found.unguardedSteps} unguarded steps]", flush=True)
         result.save(os.path.join(OUT, f"{label}_periodic.tree"), saveDir=False)

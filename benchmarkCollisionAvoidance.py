@@ -79,7 +79,8 @@ def measure(result, run, configurations, seconds):
                 iterations=int(r.n_iter), condition=float(run.tree_after.condition_error_norm()),
                 minClearance=float(finite.min()) if finite.size else None,
                 collisions=[int(c) for c in collisions], feasibleStates=feasible,
-                states=len(r.path_length_history))
+                states=len(r.path_length_history), record=getattr(run, 'record', None),
+                recordingSeconds=float(getattr(run, 'recordingSeconds', 0.0)))
 
 
 def runTree(seed, out, flatEnds=False):
@@ -104,26 +105,26 @@ def runTree(seed, out, flatEnds=False):
 
         start = time.time()
         short, run = optimizeTreeLength(tree, configurations=configurations, checkCollisions=True)
-        lengthSeconds = time.time() - start
+        lengthSeconds = (time.time() - start - run.recordingSeconds)
         record['lengthOnly'] = measure(short, run, configurations, lengthSeconds)
         save('lengthOnly', short)
 
         start = time.time()
         result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations,
                                          flatEnds=flatEnds)
-        record['twoStage'] = measure(result, run, configurations, lengthSeconds + time.time() - start)
+        record['twoStage'] = measure(result, run, configurations, lengthSeconds + (time.time() - start - run.recordingSeconds))
         save('twoStage', result)
 
         start = time.time()
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
                                          flatEnds=flatEnds)
-        record['direct'] = measure(result, run, configurations, time.time() - start)
+        record['direct'] = measure(result, run, configurations, (time.time() - start - run.recordingSeconds))
         save('direct', result)
 
         start = time.time()
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
                                          start='search', search='periodic', flatEnds=flatEnds)
-        record['periodic'] = measure(result, run, configurations, time.time() - start)
+        record['periodic'] = measure(result, run, configurations, (time.time() - start - run.recordingSeconds))
         found = run.search
         record['periodic'].update(searchIndex=found.index, searchStates=found.states,
                                   searchLength=None if found.index is None else float(found.length),

@@ -104,7 +104,7 @@ def main():
         t = time.time()
         result, run = optimizeTreeLength(tree, **kwargs)
         results[name] = (result, run)
-        check(name, result, run, configurations, time.time() - t)
+        check(name, result, run, configurations, (time.time() - t - run.recordingSeconds))
         result.save(os.path.join(out, name + '.tree'), saveDir=False)
     with open(os.path.join(out, 'configs.json'), 'w') as f:
         json.dump([list(map(float, c)) for c in configurations], f)

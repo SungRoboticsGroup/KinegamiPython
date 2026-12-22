@@ -1,0 +1,143 @@
+"""
+Tests for run records (runRecord.py, optimizeTreeLength(record=...)): a
+recorded call can be inspected state by state (the clearance the optimizer
+saw, rebuilt from the record, matches what it recorded), rerunning a
+finished record loads it, a run killed part way resumes from its last
+checkpoint to exactly the result of the uninterrupted run, and a record of
+another call is refused.
+
+Run: python test_runRecord.py  (about 1 minute)
+"""
+import os
+os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+os.environ.setdefault('OMP_NUM_THREADS', '1')
+
+import shutil
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+ROOT = tempfile.mkdtemp(prefix='kinegami_runs_')
+os.environ['KINEGAMI_RUN_DIR'] = ROOT
+
+from dubinsGradientDescent import optimizeTreeLength
+from runRecord import DEFAULT_CHECKPOINT_EVERY, loadRun, resumeRun
+from test_dubinsGradientDescent import randomTree
+from test_tubeClearance import randomConfigurations
+
+_cache = {}
+
+
+def recorded(checkpointEvery=None):
+    """seed1, 5 joints, start='auto' (length-only, then two-stage), recorded."""
+    key = checkpointEvery
+    if key not in _cache:
+        tree = randomTree(1, 5, 0.5)
+        configurations = randomConfigurations(tree, 3, seed=7)
+        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+                                         start='auto', checkpointEvery=checkpointEvery)
+        _cache[key] = (tree, configurations, result, run)
+    return _cache[key]
+
+
+def testRecordContents():
+    """The record holds every stage, its histories are the run's, and the
+    state at any step rebuilds: its tree, and the clearance the optimizer
+    evaluated there (the smallest g it recorded, exactly)."""
+    tree, configurations, result, run = recorded()
+    assert run.record is not None and run.record.startswith(ROOT)
+    view = loadRun(run.record)
+    assert set(view.stages) == {'lengthOnly', 'twoStage'} and view.done['strategy'] == 'twoStage'
+    stage = view.stages['twoStage']
+    r = run.result
+    assert len(stage) == len(r.q_history) and stage.finished
+    assert np.array_equal(stage.q(len(stage) - 1), r.q_final)
+    margin = stage.clearanceOptions['margin']
+    for k in (0, len(stage) // 2, len(stage) - 1):
+        evaluation = stage.evaluate(k, cutoff=margin + 2 * tree.r)
+        finite = evaluation.clearance[np.isfinite(evaluation.clearance)]
+        g = finite.min() - margin if finite.size else np.nan
+        assert g == stage.histories['inequality_min_history'][k], (k, g, stage.histories['inequality_min_history'][k])
+    final = stage.tree(len(stage) - 1)
+    lengths = [sum(l.path.length for l in t.Links if l is not None) for t in (final, result)]
+    assert abs(lengths[0] - lengths[1]) < 1e-9, lengths
+    assert run.recordingSeconds > 0 and run.recordingCpuSeconds > 0
+    return (f"{view}; recording {run.recordingSeconds:.2f} s wall of the call; "
+            f"g at the last state matches the record exactly")
+
+
+def testRerunLoads():
+    """Rerunning a finished record loads every stage instead of running it."""
+    tree, configurations, result, run = recorded()
+    start = time.time()
+    again, rerun = resumeRun(run.record)
+    seconds = time.time() - start
+    assert np.array_equal(rerun.result.q_final, run.result.q_final)
+    assert [s[1] for s in loadRun(run.record).done['stages']] == ['loaded', 'loaded']
+    return f"loaded in {seconds:.1f} s"
+
+
+def testKilledRunResumes():
+    """A copy of the record with the two-stage run cut off part way (its file
+    truncated mid-record, no run.pkl, no done.json), as a killed run leaves
+    it: resuming continues from the last checkpoint and ends exactly as the
+    uninterrupted run, with checkpoints at the default interval and every step."""
+    out = []
+    for every in (None, 1):
+        tree, configurations, result, run = recorded(every)
+        copy = run.record + '_killed'
+        shutil.copytree(run.record, copy)
+        os.remove(os.path.join(copy, 'done.json'))
+        os.remove(os.path.join(copy, 'twoStage', 'run.pkl'))
+        steps = os.path.join(copy, 'twoStage', 'steps.rec')
+        with open(steps, 'r+b') as f:
+            f.truncate(int(os.path.getsize(steps) * 0.6) + 5)
+        _, resumed = resumeRun(copy)
+        r, s = run.result, resumed.result
+        assert np.array_equal(r.q_final, s.q_final) and r.message == s.message and r.n_iter == s.n_iter
+        assert len(r.q_history) == len(s.q_history)
+        stages = dict(loadRun(copy).done['stages'])
+        assert stages['lengthOnly'] == 'loaded' and stages['twoStage'].startswith('resumed from step')
+        assert s.resumed_from_step > 0
+        view = loadRun(copy).stages['twoStage']
+        assert np.array_equal(np.array(view.histories['q_history']), np.array(r.q_history))
+        out.append(f"every {every or DEFAULT_CHECKPOINT_EVERY}: {stages['twoStage']} of {len(r.alpha_history)}")
+    return "; ".join(out) + "; identical results"
+
+
+def testOtherCallRefused():
+    """A record directory of another call is not reused."""
+    tree, configurations, result, run = recorded()
+    try:
+        optimizeTreeLength(randomTree(0, 4, 0.0), avoidCollisions=True, configurations=configurations,
+                           start='auto', record=run.record)
+    except ValueError as e:
+        return f"refused: {e}"
+    raise AssertionError("a record of another call was reused")
+
+
+def testNoRecord():
+    before = set(os.listdir(ROOT))
+    _, run = optimizeTreeLength(randomTree(0, 4, 0.0), record=False)
+    assert run.record is None and set(os.listdir(ROOT)) == before and run.recordingSeconds == 0
+
+
+if __name__ == '__main__':
+    tests = [testRecordContents, testRerunLoads, testKilledRunResumes, testOtherCallRefused, testNoRecord]
+    failed = 0
+    for test in tests:
+        start = time.time()
+        try:
+            out = test()
+            note = f"  {out}" if out is not None else ""
+            print(f"PASS {test.__name__} ({time.time() - start:.1f} s){note}", flush=True)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            failed += 1
+            print(f"FAIL {test.__name__}: {type(e).__name__}: {e}", flush=True)
+    print(f"{len(tests) - failed}/{len(tests)} passed")
+    shutil.rmtree(ROOT, ignore_errors=True)
+    sys.exit(1 if failed else 0)
