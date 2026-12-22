@@ -288,7 +288,7 @@ def fromPathTree(tree: KinematicTree, pathTree: PathTree, inPlace: bool = False)
 def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = None,
                         margin: float = 0.0, cutoff: Optional[float] = None,
                         spacing: Optional[float] = None, ignoreInitialOverlaps: bool = False,
-                        rootOnAxis: bool = True):
+                        rootOnAxis: bool = True, flatEnds: bool = False):
     """The tubes' clearances (tubeClearance.py) as inequality constraints for
     dubins_gd.optimize_tree: g = clearance - margin >= 0 for every pair
     KinematicTree checks, in every configuration (default: the current one).
@@ -301,7 +301,7 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
     them.  Returns (inequality, clearance): the function to pass to
     optimize_tree, and the TreeClearance it evaluates."""
     from tubeClearance import buildTreeClearance            # (tubeClearance imports this module)
-    clearance, model, _ = buildTreeClearance(tree, configurations, spacing, rootOnAxis)
+    clearance, model, _ = buildTreeClearance(tree, configurations, spacing, rootOnAxis, flatEnds)
     cutoff = 2 * tree.r if cutoff is None else cutoff
     initial = clearance.evaluate()
     ignore = (initial.clearance < 0) if ignoreInitialOverlaps else np.zeros_like(initial.clearance, dtype=bool)
@@ -471,7 +471,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                        cutoff: Optional[float] = None, spacing: Optional[float] = None,
                        ignoreInitialOverlaps: bool = False, checkCollisions: Optional[bool] = None,
                        start: str = 'tree', search: str = 'binary', checkEvery='auto',
-                       **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
+                       flatEnds: bool = False, **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
     every joint on its axis of motion.  Returns the optimized copy and
@@ -527,6 +527,11 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     'search' or 'direct'), run.attempts every run made as (strategy,
     message, link length).
 
+    flatEnds (with avoidCollisions): measure clearances with flat ends, as
+    KinematicTree.collision does (tubeClearance.TreeClearance), rather than
+    round ones; round end caps set most contacts of collision-avoiding
+    results (76% on six random trees).
+
     checkCollisions (default: avoidCollisions): run KinematicTree's own
     detectCollisions on the result in every configuration (about 0.2-0.4 s
     each); the counts are run.collisions (one per configuration), with a
@@ -545,7 +550,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     if avoidCollisions:
         margin = DEFAULT_MARGIN_RADII * tree.r if margin is None else margin
         inequality, clearance = clearanceInequality(tree, configurations, margin, cutoff, spacing,
-                                                    ignoreInitialOverlaps, rootOnAxis)
+                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds)
         constrained = dict(optimizeKwargs)
         constrained['inequality'] = inequality
         constrained.setdefault('max_inequality_violation', tree.r / 2)
@@ -563,7 +568,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
             # the optimizer takes another path.)
             shortTree = fromPathTree(tree, lengthRun.tree_after)
             shortInequality, _ = clearanceInequality(shortTree, configurations, margin, cutoff, spacing,
-                                                     ignoreInitialOverlaps, rootOnAxis)
+                                                     ignoreInitialOverlaps, rootOnAxis, flatEnds)
             run = optimize_tree(toPathTree(shortTree, rootOnAxis), **{**constrained, 'inequality': shortInequality})
             attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))
             if not run.result.converged:

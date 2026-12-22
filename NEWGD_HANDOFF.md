@@ -236,11 +236,48 @@ close up with KinematicTree's verdict on it.  What was found:
   a fresh build to 4e-9; gradients to 1.4e-8.  `buildTreeClearance` now
   returns the structure pairs; `checkedPairs(tree, pairs)` gives
   KinematicTree's candidate for each in a configuration.
-- **Round end caps (open):** tubes are round-ended in the clearance, flat in
-  KinematicTree.  Both overlaps left on the seed3 two-stage result (-0.13,
-  -0.15) are flat ends facing each other at an angle: false positives,
-  which KinematicTree correctly accepts.  When such a pair is a constraint
-  it pushes parts apart needlessly.
+- **Round end caps -> `flatEnds=True` (option, default off):**
+  - Measured first (`measureEndCaps.py`): of 317 contacts on the 22
+    collision-avoiding results of the six-tree comparison, 250 (79%) were
+    set by a round end cap (a closest point at a physical end with the
+    other part beyond its end plane); on seed1 and seed3 every contact.
+  - What KinematicTree.collision measures is not the true flat-ended
+    distance: for a pair without a window, max(d1, d2), d1 the distance
+    from part A's center line to part B's flat-ended solid less r_A (A round,
+    B flat), d2 the other way round; for a windowed pair d2 alone (the cut
+    part round); then it lets parts touch end to end (closest points within
+    r of an end of each) unless their end discs cross.
+  - `TreeClearance(flatEnds=True)` computes that max(d1, d2) where the round
+    closest point is at a physical end with the other part beyond its plane
+    (elsewhere the round value is exact), for pairs within 2r: the distance
+    to a polyline tube with flat ends = the smallest of the distances to its
+    end discs (planar), to its sides (perpendicular feet strictly inside
+    segments, the end segments reaching the exact end planes) and to its
+    interior vertices whose region holds the point (the end balls, the
+    caps, left out); minimized over the other center line near the contact
+    (grid refinement).  max(round, flat), so never below round.  Gradient by
+    the envelope theorem, with disc points rigid on the end frames.  The
+    end-to-end exemption is not modelled (conservative).
+  - Validated (`test_tubeClearance.py`): against KinematicTree's measure
+    with exact flat-ended distances (dense surface sampling): 87 separated
+    pairs within -5.7e-3..+3.6e-3 r; 208/209 verdicts agree with
+    KinematicTree (the 1 is its end-to-end exemption); gradients to 1.1e-5
+    (one-sided at variable bounds: the shortened trees have zero-length
+    pieces, and below their bound the polyline gets reversed slivers);
+    continuity along random lines in q (`plotFlatEndsContinuity.py`,
+    `save/overnight/flatEndsContinuity.png`).  Speed: 2-15x the round
+    evaluation.
+  - Known limit: near the end of an arc of radius r (the Dubins radius
+    equals the tube radius) the true outer wall lies in the end plane while
+    the polyline tube ends at the disc; the clearance can be ~2e-3 r high
+    there (+1.8e-3 seen once).
+  - **Kinegami finding:** its link sdf (`LinkCSC.sdf`,
+    `sdf_torus_section_flat_ended`) underestimates distances outside a bend:
+    seed11_6joints_shortened, config 1, Link 9's end point vs Link 6: true
+    distance to Link 6's flat solid 2.1465 (360-spoke surface sampling),
+    LinkCSC.sdf 1.8685.  Its collision check is therefore conservative
+    there, and a result exactly at contact by the true geometry could be
+    flagged by it.
 - **Small turns in rebuilt links (fixed in the adapter):** `LinkCSC` builds
   no elbow for a turn below its `EPSILON` (0.01 rad by default) and goes
   straight on; after a small turn and a long straight its own consistency
@@ -367,14 +404,9 @@ seed100 (`save/overnight/fragility/fragility.png`, `results.jsonl`):
 3. **Compare with PSO** on the comparison trees, with the same checks
    (PSO minimizes squared link lengths by default and also tries reversing
    joint z axes, which gradient descent cannot).
-4. **Flat end caps:** first measure how many binding constraints at the
-   results are overlaps of round ends only; if few, skip.  Otherwise, where
-   a closest point is at a physical end (not a window edge), use the end
-   disc: disc to the other center line minus its radius, or disc to disc;
-   take max(round, disc-based) so it stays conservative and has a gradient
-   in deep overlaps; gradient by the envelope theorem with the end frame's
-   rotation; validate against dense disc sampling and KinematicTree's
-   verdicts (36 "round only" disagreements now).
+4. **Flat end caps in optimization:** `flatEnds=True` exists and is
+   validated; compare it in optimization (see the overnight progress log),
+   then decide the default.
 5. The periodic search checks the recorded descent afterwards; checking
    during the length-only run (stopping it at the first collision) would
    save the rest of that run (3-7 s on 4-7 joints), if it ever matters.

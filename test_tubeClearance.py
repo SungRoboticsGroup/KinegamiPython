@@ -171,6 +171,66 @@ def referenceClearances(tree, configurations, pairs):
     return out
 
 
+def tubeSurfaceSamples(tube, spacing, spokes=96, discRings=12):
+    """Points on a flat-ended tube's surface: rings around its center line
+    every `spacing` (frames carried by parallel transport) and its two end
+    discs, filled (concentric rings and the center)."""
+    line = tube.interpolate(density=1 / spacing)
+    if len(line) < 2:
+        return line
+    t = np.gradient(line, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-300)
+    n = np.cross(t[0], [1.0, 0, 0] if abs(t[0][0]) < 0.9 else [0, 1.0, 0])
+    n /= np.linalg.norm(n)
+    normals = []
+    for i in range(len(line)):
+        n = n - (n @ t[i]) * t[i]
+        n /= np.linalg.norm(n)
+        normals.append(n)
+    normals = np.array(normals)
+    binormals = np.cross(t, normals)
+    a = np.linspace(0, 2 * np.pi, spokes, endpoint=False)
+    ring = np.cos(a)[None, :, None] * normals[:, None, :] + np.sin(a)[None, :, None] * binormals[:, None, :]
+    points = [(line[:, None, :] + tube.r * ring).reshape(-1, 3)]
+    for i in (0, -1):
+        for rho in np.linspace(0, 1, discRings + 1)[:-1]:
+            points.append(line[i] + tube.r * rho * ring[i])
+    return np.vstack(points)
+
+
+def flatReferenceClearance(tubeX, tubeY, keep=None, spacing=None, exact=False):
+    """The clearance of two parts as KinematicTree.collision measures it, with
+    its own sdfs (exact outside each part, flat-ended), from dense center-line
+    samples: for a pair without a window max(d1, d2), d1 the smallest of
+    tubeY's sdf at tubeX's center line less tubeX's radius (tubeX round,
+    tubeY flat), d2 the other way round; for a windowed pair d2 alone over the
+    kept stretch of tubeY's center line (the cut part stays round).  Each
+    one-sided value is a lower bound on the true distance between the
+    flat-ended solids.  (KinematicTree.collision then also lets two parts
+    whose closest points are both within r of an end touch, unless their end
+    discs cross: not modelled here.)
+    exact (no window): the true distance between the flat-ended solids
+    instead, from one part's sdf over the other's surface samples (sides and
+    filled end discs)."""
+    spacing = tubeX.r / 20 if spacing is None else spacing
+
+    def centerLineOf(tube, keepArc=None):
+        line = tube.interpolate(density=4 / spacing)
+        if keepArc is None:
+            return line
+        arc = np.linspace(0, tube.length(), len(line))
+        return line[(arc >= keepArc[0]) & (arc <= keepArc[1])]
+    if keep is not None:
+        kept = centerLineOf(tubeY, keep)
+        return float(np.min(tubeX.sdf(kept))) - tubeY.r if len(kept) else np.inf
+    if exact:
+        return float(min(np.min(tubeY.sdf(tubeSurfaceSamples(tubeX, spacing))),
+                         np.min(tubeX.sdf(tubeSurfaceSamples(tubeY, spacing)))))
+    d1 = float(np.min(tubeY.sdf(centerLineOf(tubeX)))) - tubeX.r
+    d2 = float(np.min(tubeX.sdf(centerLineOf(tubeY)))) - tubeY.r
+    return max(d1, d2)
+
+
 def randomConfigurations(tree, count, seed):
     rng = np.random.default_rng(seed)
     configs = [[j.state for j in tree.Joints]]
@@ -334,6 +394,149 @@ def testSamplePoints():
     return f"{count} sample points on their own center lines to {worst:.1e}"
 
 
+def testFlatReference():
+    """flatReferenceClearance (KinematicTree.collision's own measure: the
+    reference for flat end caps) on every pair within 0.5 r (round), in every
+    configuration: never below the round clearance (flat-ended parts lie
+    inside their capsules), never above the true flat-ended distance, and
+    its verdict agrees with KinematicTree.collision's, apart from pairs
+    within the sampling error (2e-3 r) of contact and pairs KinematicTree
+    lets touch at their ends (closest points within r of an end of each)."""
+    agree = borderline = attached = roundOnly = count = 0
+    for label, tree in trees().items():
+        configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
+        clearance, model, pairs = buildTreeClearance(tree, configs, spacing=SPACING)
+        roundRef = referenceClearances(tree, configs, pairs)
+        contact = -tree.CONTACT_TOLERANCE * tree.r
+        for c, configuration in enumerate(configs):
+            moved = copy.deepcopy(tree)
+            moved.setConfiguration(list(configuration))
+            for p, cand in enumerate(checkedPairs(moved, pairs)):
+                if cand is None or not np.isfinite(roundRef[c, p]) or roundRef[c, p] > 0.5 * tree.r:
+                    continue
+                _, _, tx, ty, keep = cand
+                flat = flatReferenceClearance(tx, ty, keep)
+                count += 1
+                where = f"{label}: config {c}, {clearance.pairLabels[p]}"
+                assert flat >= roundRef[c, p] - 2e-3 * tree.r, f"{where}: flat {flat:.2e} below round {roundRef[c, p]:.2e}"
+                if keep is None and flat > 0:
+                    exact = flatReferenceClearance(tx, ty, exact=True)
+                    assert flat <= exact + 2e-3 * tree.r, f"{where}: {flat:.2e} above the true distance {exact:.2e}"
+                kinegami = moved.collision(tx, ty, keepArc2=keep) is not None
+                mine = flat < contact
+                if abs(flat - contact) < 2e-3 * tree.r:
+                    borderline += 1
+                elif mine and not kinegami:
+                    attached += 1          # (checked below: both closest points near an end)
+                else:
+                    assert kinegami == mine, (f"{where}: flat {flat:.2e}, round {roundRef[c, p]:.2e}, "
+                                              f"KinematicTree {'collides' if kinegami else 'clear'}")
+                    agree += 1
+                roundOnly += (roundRef[c, p] < contact) and not mine
+    return (f"{count} pairs within 0.5 r: {agree} verdicts agree with KinematicTree, {attached} overlap but "
+            f"KinematicTree lets them touch at their ends, {borderline} within 2e-3 r of contact not judged; "
+            f"{roundOnly} overlap with round ends only")
+
+
+def exactKinegamiMeasure(tubeX, tubeY, spacing=None):
+    """KinematicTree.collision's measure for a pair without a window,
+    max(d1, d2), with exact flat-ended distances instead of its sdfs (its
+    link sdf is a lower bound outside a bend): d1 the distance from tubeX's
+    center line to tubeY's surface samples (sides and filled end discs) less
+    tubeX's radius, d2 the other way round.  For separated parts only (a
+    center line inside the other part is not detected)."""
+    spacing = tubeX.r / 80 if spacing is None else spacing
+    d1 = cKDTree(tubeSurfaceSamples(tubeY, spacing)).query(tubeX.interpolate(density=1 / spacing))[0].min() - tubeX.r
+    d2 = cKDTree(tubeSurfaceSamples(tubeX, spacing)).query(tubeY.interpolate(density=1 / spacing))[0].min() - tubeY.r
+    return max(d1, d2)
+
+
+def testFlatEnds():
+    """TreeClearance(flatEnds=True), on every pair within 0.5 r (round), in
+    every configuration of the test trees: never below the round clearance;
+    for separated pairs without a window, equal to KinematicTree.collision's
+    measure computed with exact flat-ended distances (exactKinegamiMeasure),
+    to the sampling accuracy; and its verdict agrees with
+    KinematicTree.collision's except where KinematicTree's link sdf (a lower
+    bound outside bends) or its end-to-end exemption decides (counted)."""
+    worst, worstBelow, count, agree, disagree = 0.0, 0.0, 0, 0, []
+    for label, tree in trees().items():
+        configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
+        flat, model, pairs = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True)
+        rnd, _, _ = buildTreeClearance(tree, configs, spacing=SPACING)
+        f, r_ = flat.evaluate(), rnd.evaluate()
+        assert np.array_equal(np.isfinite(f.clearance), np.isfinite(r_.clearance))
+        measured = np.isfinite(f.clearance)
+        assert np.all(f.clearance[measured] >= r_.clearance[measured] - 1e-12), f"{label}: flat below round"
+        contact = -tree.CONTACT_TOLERANCE * tree.r
+        for c, configuration in enumerate(configs):
+            moved = copy.deepcopy(tree)
+            moved.setConfiguration(list(configuration))
+            for p, cand in enumerate(checkedPairs(moved, pairs)):
+                if cand is None or not measured[c, p] or r_.clearance[c, p] > 0.5 * tree.r:
+                    continue
+                _, _, tx, ty, keep = cand
+                if keep is None and f.clearance[c, p] > 0.01 * tree.r:
+                    exact = exactKinegamiMeasure(tx, ty)
+                    over = f.clearance[c, p] - exact
+                    # above the exact value (unsafe): at most 4e-3 r, the reference's
+                    # sampling (up to ~2e-3 r at r/80) and, near the end of an arc of
+                    # radius r, the outer wall lying in the end plane (the polyline
+                    # tube ends at the disc; up to ~2e-3 r).  Below it (conservative):
+                    # at most 1e-2 r.
+                    assert -1e-2 * tree.r < over < 4e-3 * tree.r, (
+                        f"{label}: config {c}, {flat.pairLabels[p]}: {f.clearance[c, p]:.4f} vs exact {exact:.4f} "
+                        f"(round {r_.clearance[c, p]:.4f})")
+                    worst, worstBelow, count = max(worst, over), min(worstBelow, over), count + 1
+                kinegami = moved.collision(tx, ty, keepArc2=keep) is not None
+                if abs(f.clearance[c, p] - contact) > 2e-3 * tree.r:
+                    if kinegami == (f.clearance[c, p] < contact):
+                        agree += 1
+                    else:
+                        disagree.append(f"{label} config {c} {flat.pairLabels[p]}: {f.clearance[c, p]:+.3f}, "
+                                        f"KinematicTree {'collides' if kinegami else 'clear'}")
+    assert len(disagree) <= 2, disagree
+    return (f"{count} separated pairs match the exact measure within {worstBelow:+.1e} .. {worst:+.1e}; {agree} verdicts agree with "
+            f"KinematicTree, {len(disagree)} differ ({'; '.join(disagree)})")
+
+
+def testFlatEndsGradient():
+    """flatEnds gradients against finite differences on the pairs flat ends
+    change, at every column (one-sided at variables on a bound: the shortened
+    trees have zero-length straights and arcs, and below their bound the
+    geometry is one the optimizer never reaches)."""
+    worst, checked = 0.0, 0
+    for label in ["seed0_4joints", "seed1_5joints_shortened"]:
+        tree = trees()[label]
+        configs = randomConfigurations(tree, 2, seed=len(tree.Joints))
+        flat, model, _ = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True)
+        rnd, _, _ = buildTreeClearance(tree, configs, spacing=SPACING)
+        q0 = model.get_q().copy()
+        base, baseRound = flat.evaluate(q0), rnd.evaluate(q0)
+        changed = np.argwhere(np.isfinite(base.clearance) & (base.clearance > baseRound.clearance + 1e-9))
+        lower, upper = q0 <= model.q_min + 1e-12, q0 >= model.q_max - 1e-12
+        h = 1e-6
+        for col in range(model.n_total):
+            if lower[col] or upper[col]:
+                sign = 1.0 if lower[col] else -1.0
+                q = q0.copy()
+                q[col] += sign * h
+                fd = sign * (flat.evaluate(q).clearance - base.clearance) / h
+                tol = 1e-3                              # first order
+            else:
+                qp, qm = q0.copy(), q0.copy()
+                qp[col] += h
+                qm[col] -= h
+                fd = (flat.evaluate(qp).clearance - flat.evaluate(qm).clearance) / (2 * h)
+                tol = 1e-4
+            for c, p in changed:
+                err = abs(fd[c, p] - base.gradient[c, p, col])
+                assert err < tol, f"{label}: config {c}, {flat.pairLabels[p]}, column {col}: {fd[c, p]:.6g} vs {base.gradient[c, p, col]:.6g}"
+                worst = max(worst, err)
+        checked += len(changed)
+    return f"{checked} changed pairs x all columns: max error {worst:.1e}"
+
+
 def testCutoff():
     """With a cutoff, every pair within it is measured exactly as without one
     (clearance and gradient), and every pair left out is beyond it."""
@@ -357,7 +560,7 @@ def testCutoff():
 
 
 if __name__ == '__main__':
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testCutoff]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatEnds, testFlatEndsGradient, testCutoff]
     failed = 0
     for test in tests:
         start = time.time()
