@@ -13,8 +13,6 @@ Run: python test_collisionAvoidance.py  (about 1-2 minutes; --slow adds a 4-minu
 import os
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('OMP_NUM_THREADS', '1')
-import tempfile
-os.environ.setdefault('KINEGAMI_RUN_DIR', tempfile.mkdtemp(prefix='kinegami_runs_'))   # run records
 
 import sys
 import time
@@ -218,6 +216,8 @@ def testUnrepairableStartGivesUp():
 
 
 if __name__ == '__main__':
+    import runRecord
+    runRecord.temporaryRecordRoot()             # run records, deleted at exit
     tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testSearchStart,
              testAutoTwoStage, testUnrepairableStartGivesUp]
     if '--slow' in sys.argv:

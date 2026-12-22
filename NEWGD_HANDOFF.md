@@ -391,6 +391,32 @@ configs, for viewConfigurations.py / inspectOverlaps.py).
   re-parameterizes edges and node anchors); worth investigating for plain
   length optimization too.
 
+### Rerun with the new defaults (2026-12-22, evening)
+The same 25 trees with margin 0, contact tolerance 6e-4 r, the derived
+spacing and the sampling fixes, recording on: `save/benchmark_margin0/`
+(`summary.md`, `lengths.png`, `times.png`, `results.jsonl`, the run records
+in `runs/`; `compareOld.py` there compares tree by tree with the run
+above).  21.7 min wall on 12 workers.
+- Every converged collision-avoiding result is valid: exact clearance >=
+  -1.8e-4 r (inside the 6e-4 r tolerance), node conditions <= 8e-6, 0
+  KinematicTree collisions.  auto 25/25 valid, median 1.005 x length-only,
+  median 18.2 s (26 s before); two-stage 22/25 (gives up on seed103, 113,
+  124), direct and periodic 25/25.  Total time 0.8-0.9x the old run's per
+  variant (auto 0.81x).
+- Lengths are mostly the old ones less 1e-3 to 1e-2 (the margin).
+  seed115: two-stage now converges (38.03; it was 38.04 with a collision),
+  so auto goes from 38.21 to 38.03.  auto is shortest (ties within 0.01) on
+  23 of 25; the exceptions are unchanged: seed101 (two-stage 32.29 vs direct
+  20.87) and seed109 (33.82 vs 30.37).
+- **Regression, seed108 direct and periodic: 11.85 -> 18.78** (auto
+  unaffected: two-stage 11.85).  The run record
+  (`save/benchmark_margin0/seed108/history.py`, `history.png`) shows the
+  length flat at 18.8 from step ~180 to 502 while q drifts 1.6 and the
+  smallest clearance flickers between -1e-5 and -1e-4 r; the projected
+  gradient stays ~0.7, so the run is sliding along contacts, not at a
+  minimum, and stops on 'no improvement for 200 iterations'.  With margin
+  1e-3 the same run reached 11.85 normally.  Not yet investigated further.
+
 ## Fragility (`fragilityCollisionAvoidance.py`, 2026-12-22)
 Direct runs with margins 0, 1e-4, 5e-4, 1e-3, 2e-3 r and four starts
 perturbed by noise 1e-3 (at margin 1e-3 r), on seed5, seed3, seed11 and
@@ -458,8 +484,9 @@ writing):
 ## Run records: inspect any state, resume a stopped run (`runRecord.py`, 2026-12-22)
 - `optimizeTreeLength` records every call by default (`record=True`; `False`
   turns it off) in a new directory under `save/runs/` (or
-  `$KINEGAMI_RUN_DIR`; the test suites send theirs to a temporary
-  directory): `call.pkl` (tree and arguments), `done.json`, and one folder
+  `$KINEGAMI_RUN_DIR`; the test scripts, run as main, send theirs to a
+  temporary directory deleted at exit (`runRecord.temporaryRecordRoot`),
+  and the benchmark to `DIR/runs/`): `call.pkl` (tree and arguments), `done.json`, and one folder
   per `optimize_tree` run (`lengthOnly`, `twoStage`, `search`, `direct`,
   `single`) with its start tree, configurations, clearance options,
   `q_initial`, code versions, `steps.rec` and the finished `run.pkl`.
@@ -636,12 +663,17 @@ Gradient-descent integration only; Kinegami's own known issues are in
   Two-stage and direct runs, and two-stage from the rebuilt tree or from
   the length-only state (`q_initial`), can end in different minima (seed1:
   20.533 vs 20.853; seed107: rebuilding escaped 18.36 for 13.95).
-- **Results before 2026-12-22 used the old defaults.**  The overnight
-  benchmark, fragility, comparison and flat-end runs (`save/overnight/`)
+- **Stalls along contacts at margin 0** (seed108 direct and periodic,
+  18.78 vs 11.85 with margin 1e-3; see the benchmark rerun): the run keeps
+  moving along near-zero clearances without shortening until the
+  no-improvement rule stops it.
+- **Results before 2026-12-22 used the old defaults.**  The benchmark has
+  been rerun (`save/benchmark_margin0/`); the fragility, comparison and
+  flat-end runs (`save/overnight/`)
   ran with margin 1e-3 r, contact tolerance 1e-4 r and the earlier
   sampling (straights and joint parts sampled more sparsely as described in
-  "Clearance accuracy"), so their numbers, `start='auto'`'s 22 of 25 among
-  them, need rerunning before they are quoted; the 10-tree end-to-end
+  "Clearance accuracy"), so their numbers need rerunning before they are
+  quoted; the 10-tree end-to-end
   comparison (`save/refinement/endToEnd.md`) shows the direction (margin 0:
   total length 297.8 against 322.0).
 - **Round end caps are conservative.**  The default clearance is
@@ -664,20 +696,21 @@ Gradient-descent integration only; Kinegami's own known issues are in
 - **testUnrepairableStartGivesUp takes ~100 s** since straights are
   resampled as they grow (it gave up after 1 step in 4 s before, through
   the divergence guard; now after 20 steps).
-- **Run records accumulate** under `save/runs/` (1-8 MB per call, a few
-  hundred MB per benchmark); nothing deletes old ones.
+- **Run records accumulate** under `save/runs/` (1-8 MB per call; the
+  benchmark's 100 calls took 167 MB); nothing deletes old ones (the test
+  scripts' temporary records are deleted at exit).
 - **The error budget leaves out** one second-order term (the near-parallel
   search drifting by about alpha h / 2) and anything flat ends add; the
   rounding of the default spacing to r/N covers the former at the defaults.
 
 ## Next steps
 In the order planned:
-1. **Rerun the benchmark and comparison with the new defaults** (margin 0,
-   contact tolerance 6e-4 r, spacing from the budget, the sampling fixes),
-   with recording on, and redo their summaries and plots.
+1. **Rerun the comparison (and fragility) with the new defaults**, with
+   recording on, and redo their summaries and plots (the benchmark is done:
+   `save/benchmark_margin0/`).  Investigate seed108's stall along contacts.
 2. **Default strategy:** decide from (1) whether `start='auto'` becomes the
-   default (before the new defaults it was the shortest on 22 of 25 trees
-   at the lowest time; margin 0 lets two-stage succeed more often), and
+   default (on the rerun benchmark: valid on 25/25, shortest within 0.01 on
+   23, median 18 s, the cheapest collision-avoiding strategy), and
    whether to return the length-only result when it already passes
    KinematicTree's check (cheap: one detectCollisions per configuration).
 3. **Flat end caps:** bound their approximation error for the budget,

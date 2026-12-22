@@ -17,8 +17,6 @@ Run: python test_dubinsGradientDescent.py
 import copy
 import sys
 import os
-import tempfile
-os.environ.setdefault('KINEGAMI_RUN_DIR', tempfile.mkdtemp(prefix='kinegami_runs_'))   # run records
 import time
 
 import numpy as np
@@ -312,6 +310,8 @@ def testOptimizeInBentConfiguration():
 
 
 if __name__ == '__main__':
+    import runRecord
+    runRecord.temporaryRecordRoot()             # run records, deleted at exit
     tests = [testConditions, testCscParameters, testReproducesTree, testRoundTrip,
              testNonzeroStates, testEmptyLink, testSmallTurnBeforeLongStraight, testOptimizeShortens, testOptimizeInBentConfiguration]
     failed = 0

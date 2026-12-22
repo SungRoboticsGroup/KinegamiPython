@@ -22,8 +22,6 @@ Run: python test_tubeClearance.py
 import copy
 import sys
 import os
-import tempfile
-os.environ.setdefault('KINEGAMI_RUN_DIR', tempfile.mkdtemp(prefix='kinegami_runs_'))   # run records
 import time
 
 import numpy as np
@@ -563,6 +561,8 @@ def testCutoff():
 
 
 if __name__ == '__main__':
+    import runRecord
+    runRecord.temporaryRecordRoot()             # run records, deleted at exit
     tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatEnds, testFlatEndsGradient, testCutoff]
     failed = 0
     for test in tests:

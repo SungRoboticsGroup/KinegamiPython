@@ -29,7 +29,8 @@ accepts), so judge validity by the collision counts.
 
 Trees run in parallel worker processes; each finished tree is appended to
 DIR/results.jsonl (so an interrupted run keeps what it finished; rerunning skips trees
-already there).  Trees and configurations are saved to DIR/trees/ for
+already there).  Each optimizeTreeLength call's run record (runRecord.py) goes to
+DIR/runs/ (or $KINEGAMI_RUN_DIR); results.jsonl gives each variant's record directory.  Trees and configurations are saved to DIR/trees/ for
 viewConfigurations.py / inspectOverlaps.py.  --plot writes DIR/lengths.png,
 DIR/times.png and DIR/summary.md from results.jsonl.
 """
@@ -147,6 +148,7 @@ def runTree(seed, out, flatEnds=False):
 def run(args):
     import multiprocessing
     os.makedirs(args.out, exist_ok=True)
+    os.environ.setdefault('KINEGAMI_RUN_DIR', os.path.join(args.out, 'runs'))   # run records (workers inherit it)
     path = os.path.join(args.out, 'results.jsonl')
     done = set()
     if os.path.exists(path):

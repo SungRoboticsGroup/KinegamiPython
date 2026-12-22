@@ -109,6 +109,21 @@ def _writePickle(path, data):
     os.replace(tmp, path)
 
 
+def temporaryRecordRoot() -> str:
+    """Send this process's run records to a new temporary directory, deleted
+    when the process exits (sets $KINEGAMI_RUN_DIR, which child processes
+    inherit).  For test scripts: call it only when the script runs as main,
+    so a script that imports a test module (e.g. for randomTree) keeps its
+    records where it put them."""
+    import atexit
+    import shutil
+    import tempfile
+    root = tempfile.mkdtemp(prefix='kinegami_runs_')
+    os.environ['KINEGAMI_RUN_DIR'] = root
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    return root
+
+
 def newRecordDirectory(root: Optional[str] = None) -> str:
     if root is None:
         root = os.environ.get('KINEGAMI_RUN_DIR', DEFAULT_RECORD_ROOT)
