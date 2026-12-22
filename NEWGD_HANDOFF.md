@@ -151,8 +151,33 @@ mapping and the node conditions.  Points worth knowing:
   up to 129 deg, past the Euler-angle singularity NewGD warns about at 90 deg
   (README open question "Free node rotation"); the runs still converged.
 
+## Clearance (`tubeClearance.py`)
+The first step toward collision handling: the clearance (center-line distance
+minus radii) of every pair KinematicTree checks (`collisionCandidates`, same
+windows), in any number of configurations, with its gradient in the
+optimizer's global q (`buildTreeClearance(tree, configurations)` returns a
+`TreeClearance`; `.evaluate(q)`).  Validated in `test_tubeClearance.py`
+against exact distances computed independently from Kinegami's own geometry,
+against finite differences, against `KinematicTree.collision`'s verdicts, and
+at the optimizer's result.  Points worth knowing:
+- Configurations are fixed rigid motions per body (`bodyTransforms`):
+  confirmed numerically, unchanged to 7e-9 after the joints moved along
+  their axes.
+- Tubes are treated as round-ended, so the clearance is conservative next to
+  flat ends: 46 of ~3900 pair verdicts overlapped only for that reason.
+- The `PathTree` root has no proximal segments, so the root's proximal part
+  is passed separately (`TreeClearance(proximal=...)`).
+- Arcs are sampled for an angle of pi, so the chord error (spacing^2/(8r),
+  3e-4 r at the default spacing r/20) holds for any q; sample counts and
+  windows are frozen when the `TreeClearance` is built.
+- Speed is the open problem: 0.15-1.4 s per evaluation on 5-7 joint trees
+  (1-4 configurations), too slow for thousands of iterations.  It compares all
+  sample pairs of every object pair; a bounding-box broad phase and a
+  coarse-to-fine search would cut it.
+
 ## Next steps
-- Compare with PSO on the same trees, and decide how to handle collisions.
+- Make the clearance fast enough, then add it to the optimizer (as
+  constraints, maybe a penalty first), and compare with PSO.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

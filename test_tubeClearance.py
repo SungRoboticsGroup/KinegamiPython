@@ -1,0 +1,304 @@
+"""
+Validation of tubeClearance.py.
+
+- Geometry: on random trees in random configurations, every pair's clearance
+  matches a reference computed independently from Kinegami's own geometry:
+  the tree put into each configuration by setConfiguration, each link's
+  center line built from its PathCSC (arcs and a straight), each joint half
+  from JointHalf, with the same windows (collisionCandidates), and the
+  distance between center lines found exactly (point-to-arc and
+  point-to-segment distances, refined by 1-D minimization).  Agreement is
+  limited by the polyline's chord error, spacing^2 / (8 r).
+- Gradient: matches central finite differences in the optimizer's variables.
+- Collision verdicts: every pair KinematicTree.collision reports as colliding
+  has negative clearance; pairs with negative clearance that collision does
+  not report are counted (they come from treating flat ends as round).
+- Optimized trees: the body transforms of an optimized tree (joints moved
+  along their axes) equal the original tree's, and clearances evaluated at
+  the optimizer's final q match the reference on the rebuilt tree.
+
+Run: python test_tubeClearance.py
+"""
+import copy
+import sys
+import time
+
+import numpy as np
+from scipy.optimize import minimize_scalar
+
+from KinematicTree import *
+from LinkCSC import LinkCSC
+from dubinsGradientDescent import fromPathTree, optimizeTreeLength
+from tubeClearance import buildTreeClearance, bodyTransforms
+from test_dubinsGradientDescent import randomTree
+
+r = 1.0
+SPACING = r / 20
+GEOMETRY_TOL = 1.5 * SPACING ** 2 / (8 * r) + 1e-6   # chord error, plus Kinegami's own path error
+
+
+# ---------------------------------------------------------------------------
+# Independent reference: exact distances between Kinegami's center lines
+# ---------------------------------------------------------------------------
+
+class Segment:
+    def __init__(self, a, b):
+        self.a, self.b = np.asarray(a, float), np.asarray(b, float)
+        self.length = float(np.linalg.norm(self.b - self.a))
+
+    def at(self, s):                       # s: arc length from the start
+        t = 0.0 if self.length == 0 else np.clip(s / self.length, 0, 1)
+        return self.a + np.multiply.outer(t, self.b - self.a)
+
+    def clipped(self, lo, hi):
+        return Segment(self.at(lo), self.at(hi))
+
+    def distance(self, X):
+        d = self.b - self.a
+        L2 = d @ d
+        t = np.zeros(len(X)) if L2 == 0 else np.clip((X - self.a) @ d / L2, 0, 1)
+        return np.linalg.norm(X - (self.a + np.outer(t, d)), axis=1)
+
+
+class Arc:
+    """Points c + R (cos a e1 + sin a e2) for a from a0 to a1 (in path order)."""
+    def __init__(self, c, e1, e2, R, a0, a1):
+        self.c, self.e1, self.e2, self.R = np.asarray(c, float), np.asarray(e1, float), np.asarray(e2, float), R
+        self.e2 = self.e2 / np.linalg.norm(self.e2)
+        self.e1 = self.e1 / np.linalg.norm(self.e1)
+        self.n = np.cross(self.e1, self.e2)
+        self.a0, self.a1 = a0, a1
+        self.length = R * abs(a1 - a0)
+
+    def angle(self, s):
+        return self.a0 + np.sign(self.a1 - self.a0) * np.asarray(s) / self.R
+
+    def at(self, s):
+        a = self.angle(s)
+        return self.c + self.R * (np.multiply.outer(np.cos(a), self.e1) + np.multiply.outer(np.sin(a), self.e2))
+
+    def clipped(self, lo, hi):
+        return Arc(self.c, self.e1, self.e2, self.R, float(self.angle(lo)), float(self.angle(hi)))
+
+    def distance(self, X):
+        u = X - self.c
+        x1, x2, h = u @ self.e1, u @ self.e2, u @ self.n
+        rho, phi = np.hypot(x1, x2), np.arctan2(x2, x1)
+        lo, hi = min(self.a0, self.a1), max(self.a0, self.a1)
+        inside = (phi >= lo) & (phi <= hi)
+        d = np.sqrt((rho - self.R) ** 2 + h ** 2)
+        ends = np.minimum(np.linalg.norm(X - self.at(0.0), axis=1),
+                          np.linalg.norm(X - self.at(self.length), axis=1))
+        return np.where(inside, d, ends)
+
+
+def centerLine(tube):
+    """Kinegami's center line of a collision object, as primitives in path order."""
+    if isinstance(tube, LinkCSC):
+        p = tube.path
+        prims = []
+        # A turn of (nearly) zero angle is a point; skip it, since PathCSC's circle
+        # direction for it comes from a near-zero cross product and need not be a
+        # unit vector (so the circle would not pass through the path).
+        if p.theta1 > 1e-9:
+            prims.append(Arc(p.circleCenter1, -p.w1, p.startDir, p.r, 0.0, p.theta1))
+        if p.tMag > 0:
+            prims.append(Segment(p.turn1end, p.turn1end + p.tMag * p.tUnit))
+        if p.theta2 > 1e-9:
+            prims.append(Arc(p.circleCenter2, -p.w2, -p.endDir, p.r, p.theta2, 0.0))
+        return prims
+    if isinstance(tube, JointHalf):
+        return [Segment(*tube.endpoints())]
+    pts = tube.interpolate(density=200)
+    return [Segment(a, b) for a, b in zip(pts[:-1], pts[1:])]
+
+
+def clip(prims, lo, hi):
+    out, s = [], 0.0
+    for prim in prims:
+        a, b = max(lo, s), min(hi, s + prim.length)
+        if b > a:
+            out.append(prim.clipped(a - s, b - s))
+        s += prim.length
+    return out
+
+
+def curveDistance(primsX, primsY):
+    """min over points x of X of the distance from x to Y, exactly (dense
+    samples, then bounded 1-D minimization around the best ones)."""
+    if not primsX or not primsY:
+        return np.inf
+
+    def distTo(X):
+        return np.min([prim.distance(np.atleast_2d(X)) for prim in primsY], axis=0)
+
+    best = np.inf
+    for prim in primsX:
+        n = max(3, int(np.ceil(prim.length / (SPACING / 10))) + 1)
+        s = np.linspace(0, prim.length, n)
+        d = distTo(prim.at(s))
+        for i in np.argsort(d)[:3]:
+            a, b = s[max(0, i - 1)], s[min(n - 1, i + 1)]
+            if b > a:
+                res = minimize_scalar(lambda t: distTo(prim.at(t))[0], bounds=(a, b), method='bounded',
+                                      options={'xatol': 1e-12})
+                best = min(best, res.fun, d[i])
+            else:
+                best = min(best, d[i])
+    return best
+
+
+def referenceClearances(tree, configurations, candidates):
+    """(C, P) reference clearances (inf where an object has no length, as
+    KinematicTree.collision skips those)."""
+    out = np.full((len(configurations), len(candidates)), np.inf)
+    for c, configuration in enumerate(configurations):
+        moved = copy.deepcopy(tree)
+        moved.setConfiguration(list(configuration))
+        s = moved.buildCollisionMatrices()
+        for p, (x, y, _, _, keep) in enumerate(candidates):
+            tx, ty = moved.collisionObjectTube(s, x), moved.collisionObjectTube(s, y)
+            if tx.length() < 1e-5 or ty.length() < 1e-5:
+                continue
+            primsY = centerLine(ty)
+            if keep is not None:
+                primsY = clip(primsY, *keep)
+            out[c, p] = curveDistance(centerLine(tx), primsY) - tx.r - ty.r
+    return out
+
+
+def randomConfigurations(tree, count, seed):
+    rng = np.random.default_rng(seed)
+    configs = [[j.state for j in tree.Joints]]
+    for _ in range(count):
+        configs.append([0.0 if isWaypoint(j) else rng.uniform(*j.stateRange()) for j in tree.Joints])
+    return configs
+
+
+TREES = {}
+
+
+def trees():
+    """Random trees, plus two of them optimized for length alone, which
+    collide a lot (so overlapping pairs are well covered)."""
+    if not TREES:
+        for seed, n, branching in [(0, 4, 0.0), (1, 5, 0.5), (3, 7, 0.7), (11, 6, 0.5)]:
+            TREES[f"seed{seed}_{n}joints"] = randomTree(seed, n, branching)
+        for label in ["seed1_5joints", "seed11_6joints"]:
+            TREES[label + "_shortened"] = optimizeTreeLength(TREES[label])[0]
+    return TREES
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def testGeometry():
+    worst, count, negative = 0.0, 0, 0
+    for label, tree in trees().items():
+        configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
+        clearance, model, candidates = buildTreeClearance(tree, configs, spacing=SPACING)
+        result = clearance.evaluate()
+        reference = referenceClearances(tree, configs, candidates)
+        measured = np.isfinite(reference)
+        err = np.abs(result.clearance - reference)[measured]
+        if err.size:
+            c, p = np.argwhere(measured)[np.argmax(err)]
+            assert err.max() < GEOMETRY_TOL, \
+                f"{label}: config {c}, {clearance.pairLabels[p]}: {result.clearance[c, p]:.6f} vs reference {reference[c, p]:.6f}"
+            worst = max(worst, err.max())
+        count += measured.sum()
+        negative += (reference[measured] < 0).sum()
+    return f"{count} pair clearances ({negative} overlapping), max error {worst:.1e} (tolerance {GEOMETRY_TOL:.1e})"
+
+
+def testGradient():
+    worst, count = 0.0, 0
+    rng = np.random.default_rng(5)
+    for label in ["seed0_4joints", "seed1_5joints"]:
+        tree = trees()[label]
+        configs = randomConfigurations(tree, 1, seed=1)
+        clearance, model, _ = buildTreeClearance(tree, configs, spacing=SPACING)
+        q0 = model.get_q() + 1e-3 * rng.standard_normal(model.n_total)   # off the exact tree too
+        base = clearance.evaluate(q0)
+        eps = 1e-6
+        fd = np.zeros_like(base.gradient)
+        for col in range(model.n_total):
+            dq = np.zeros(model.n_total)
+            dq[col] = eps
+            fd[:, :, col] = (clearance.evaluate(q0 + dq).clearance - clearance.evaluate(q0 - dq).clearance) / (2 * eps)
+        ok = np.isfinite(base.clearance)
+        err = np.abs(fd - base.gradient)[ok]
+        scale = 1 + np.abs(base.gradient)[ok]
+        rel = err / scale
+        c, p, col = np.argwhere(np.broadcast_to(ok[:, :, None], fd.shape))[np.argmax(rel)]
+        assert rel.max() < 1e-5, (f"{label}: config {c}, {clearance.pairLabels[p]}, column {col}: "
+                                  f"gradient {base.gradient[c, p, col]:.6e} vs finite difference {fd[c, p, col]:.6e}")
+        worst = max(worst, rel.max())
+        count += ok.sum()
+    return f"{count} pair clearances x all columns, max error {worst:.1e}"
+
+
+def testCollisionVerdicts():
+    agree = roundOnly = 0
+    for label, tree in trees().items():
+        configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
+        clearance, model, candidates = buildTreeClearance(tree, configs, spacing=SPACING)
+        result = clearance.evaluate()
+        contact = -tree.CONTACT_TOLERANCE * tree.r
+        for c, configuration in enumerate(configs):
+            moved = copy.deepcopy(tree)
+            moved.setConfiguration(list(configuration))
+            s = moved.buildCollisionMatrices()
+            for p, (x, y, _, _, keep) in enumerate(candidates):
+                tx, ty = moved.collisionObjectTube(s, x), moved.collisionObjectTube(s, y)
+                kinegami = moved.collision(tx, ty, keepArc2=keep) is not None
+                mine = result.clearance[c, p] < contact
+                if kinegami:
+                    assert result.clearance[c, p] < contact + GEOMETRY_TOL, \
+                        f"{label}: config {c}, {clearance.pairLabels[p]} collides but clearance is {result.clearance[c, p]:.2e}"
+                if kinegami == mine:
+                    agree += 1
+                elif mine:
+                    roundOnly += 1
+    return f"{agree} verdicts agree; {roundOnly} overlaps only with round ends (collision says no)"
+
+
+def testOptimizedTree():
+    tree = trees()["seed1_5joints"]
+    configs = randomConfigurations(tree, 2, seed=7)
+    optimized, run = optimizeTreeLength(tree)
+    G0, G1 = bodyTransforms(tree, configs), bodyTransforms(optimized, configs)
+    gError = max(np.max(np.abs(G0[c][b] - G1[c][b])) for c in range(len(configs)) for b in G0[c])
+    assert gError < 1e-6, f"body transforms changed by {gError:.2e} when the joints moved along their axes"
+
+    clearance, model, candidates = buildTreeClearance(tree, configs, spacing=SPACING)
+    assert len(run.result.q_final) == model.n_total
+    result = clearance.evaluate(run.result.q_final)
+    # pairs without a window (the windows are frozen in the clearance, but recomputed by Kinegami)
+    noWindow = [p for p, cand in enumerate(candidates) if cand[4] is None]
+    reference = referenceClearances(optimized, configs, [candidates[p] for p in noWindow])
+    measured = np.isfinite(reference)        # links that shrank to nothing are not measured
+    err = np.abs(result.clearance[:, noWindow] - reference)[measured]
+    # the split model's sections meet only to the final pass's tolerance (1e-5)
+    assert err.max() < GEOMETRY_TOL + 1e-4, f"max error {err.max():.2e}"
+    overlapping = (reference[measured] < 0).sum()
+    return (f"body transforms unchanged to {gError:.1e}; {measured.sum()} clearances at the optimum "
+            f"({overlapping} overlapping) match to {err.max():.1e}")
+
+
+if __name__ == '__main__':
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree]
+    failed = 0
+    for test in tests:
+        start = time.time()
+        try:
+            out = test()
+            print(f"PASS {test.__name__} ({time.time() - start:.1f} s)" + (f"  {out}" if out else ""))
+        except Exception as e:
+            failed += 1
+            import traceback
+            traceback.print_exc()
+            print(f"FAIL {test.__name__}: {type(e).__name__}: {e}")
+    print(f"{len(tests) - failed}/{len(tests)} passed")
+    sys.exit(1 if failed else 0)
