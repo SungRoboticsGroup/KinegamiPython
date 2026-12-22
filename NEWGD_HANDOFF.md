@@ -575,9 +575,10 @@ error (-5.7e-3 to +3.6e-3 r against an exact flat-ended measure in
 underestimates distances outside bends, which makes it stricter, not
 looser).
 
-**Alternative studied: refinement onto the true center lines**
-(`TreeClearance(refine=True)`, `measureRefinement.py`,
-`save/refinement/summary.md`).  Closest points refined over whole pieces
+**Alternative studied: refinement onto the true center lines** (commit
+ff7a6f50, kept on the branch `clearance-refinement` with its measurement
+script `measureRefinement.py`; results in `save/refinement/summary.md` and
+`save/refinement/endToEnd.md`).  Closest points refined over whole pieces
 (an arc by alternating closed-form projections, straights in closed form)
 remove both sampling terms: errors <= 1.2e-8 r at spacings r/20 to r/1,
 gradients to 2e-8, but evaluation costs about 1.3x the chords' at r/5 (it

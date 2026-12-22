@@ -208,8 +208,6 @@ class _Samples:
     jacAt: object
     edge: object = None                  # for an edge: its _EdgeBase (current configuration)
     rotation: Optional[np.ndarray] = None  # and the rotation taking it to this configuration
-    translation: Optional[np.ndarray] = None  # (and the translation)
-    group: Optional[np.ndarray] = None   # frame objects: per point, the vertex interval it starts
 
 
 @dataclass
@@ -286,7 +284,7 @@ def _edgeInConfiguration(base: _EdgeBase, g: np.ndarray, n: int) -> _Samples:
     R, t = g[:3, :3], g[:3, 3]
     return _Samples(base.points @ R.T + t, base.param,
                     lambda idx: np.einsum('ij,vjn->vin', R, _edgeJacobian(base, np.asarray(idx), n)),
-                    edge=base, rotation=R, translation=t)
+                    edge=base, rotation=R)
 
 
 def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
@@ -320,7 +318,7 @@ def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
         idx = np.asarray(idx)
         w = t[idx][:, None, None]
         return (1 - w) * vjac[vi[idx]] + w * vjac[vi[idx] + 1]
-    return _Samples(points, fractions, jacAt, group=vi)
+    return _Samples(points, fractions, jacAt)
 
 
 class _Prepared:
@@ -375,8 +373,6 @@ class _Prepared:
                 corrections = {int(kept[k]): v for k, v in corrections.items()}
             i0, i1, w, points = i0[distinct], i1[distinct], w[distinct], points[distinct]
         self.samples = samples
-        self.window, self.windowGradient = window, windowGradient
-        self._pieces = None                             # (_viewPieces, built on first use)
         self.i0, self.i1, self.w = i0, i1, w            # into samples.points
         self.corrections = corrections
         self.points = points
@@ -460,170 +456,6 @@ def _neighborSegments(i: np.ndarray, count: np.ndarray, neighbors: int) -> np.nd
 
 
 # ---------------------------------------------------------------------------
-# Refinement onto the true arcs
-# ---------------------------------------------------------------------------
-
-DEFAULT_REFINE = False      # buildTreeClearance: refine closest points onto the true center lines (off: see NEWGD_HANDOFF "Clearance accuracy")
-ARC_MIN_SWEEP = 1e-9        # arcs sweeping less (radius x angle) are left as their chords
-
-
-def _viewPieces(view: _Prepared):
-    """The view's center line as pieces on which closest points are found
-    exactly: each arc of an edge (its chords replaced by the true arc,
-    clipped to the stretch the view covers), and each straight stretch whose
-    points move affinely with q (an edge's straight path joint, or a frame
-    object's polyline between two vertices), however many samples it has.
-    Returns (segPiece: per segment of the view, its piece; pieces: per piece
-    arrays isArc, p0, p1 (a straight's ends), start, end (view point indices
-    of its ends), and an arc's center, in-plane axes E1, E2 (its points are
-    center + rho (cos th E1 + sin th E2)), rho and angle range [thLo, thHi];
-    arcs: per piece, for an arc, what its points' derivatives need (path
-    joint K, the arc's frame in the current configuration, phi0 and q: the
-    fraction of the joint at angle th is (th - phi0) / q, and at a cut end
-    of a moving window the cut's gradient), else None)."""
-    if view._pieces is not None:
-        return view._pieces
-    base = view.samples.edge
-    nSeg = max(len(view.points) - 1, 0)
-    segPiece = np.zeros(nSeg, dtype=int)
-    arcs, isArc, starts, ends = [], [], [], []
-    if nSeg:
-        if base is not None:
-            param = view.samples.param
-            up = (1 - view.w) * param[view.i0] + view.w * param[view.i1]
-            # a segment's path joint: the one its end lies in (u in (L, L + 1]);
-            # a segment can start at the end of the joint before a roll (no
-            # samples, no length) and end in the arc after it
-            local = (np.ceil(up[1:]) - 1).astype(int)
-            group = base.Kstart + local
-            Rc, tc = view.samples.rotation, view.samples.translation
-            lo, hi = view.window if view.window is not None else (-np.inf, np.inf)
-            dlo, dhi = view.windowGradient if view.windowGradient is not None else (None, None)
-            arcAt = np.zeros(nSeg, dtype=bool)
-            for seg in range(nSeg):
-                joint = base.chain.joints[group[seg]]
-                if joint.joint_type == 'revolute_z':
-                    post = joint.post[:3, 3]
-                    arcAt[seg] = abs(joint.q) * np.hypot(post[0], post[1]) >= ARC_MIN_SWEEP
-        else:
-            group = view.samples.group[view.i0[:-1]] if view.samples.group is not None else np.zeros(nSeg, dtype=int)
-            arcAt = np.zeros(nSeg, dtype=bool)
-        seg = 0
-        while seg < nSeg:                              # runs of segments of one group
-            end = seg
-            while end + 1 < nSeg and group[end + 1] == group[seg]:
-                end += 1
-            k = len(starts)
-            segPiece[seg:end + 1] = k
-            starts.append(seg)
-            ends.append(end + 1)
-            isArc.append(bool(arcAt[seg]))
-            if arcAt[seg]:
-                K = int(group[seg])
-                joint = base.chain.joints[K]
-                F = base.fk.T_frames[K] @ joint.offset
-                R, o = F[:3, :3], F[:3, 3]
-                post = joint.post[:3, 3]
-                L = K - base.Kstart
-                fLo, fHi = max(up[seg] - L, 0.0), min(up[end + 1] - L, 1.0)
-                phi0, q = float(np.arctan2(post[1], post[0])), float(joint.q)
-                th = phi0 + q * np.array([fLo, fHi])
-                arcs.append(dict(K=K, R=R, o=o, post=post, q=q, rho=float(np.hypot(post[0], post[1])), phi0=phi0,
-                                 fLo=fLo, fHi=fHi, thLo=float(th.min()), thHi=float(th.max()),
-                                 center=Rc @ (o + post[2] * R[:, 2]) + tc, E1=Rc @ R[:, 0], E2=Rc @ R[:, 1], Rc=Rc,
-                                 cutLo=dlo if (np.isfinite(lo) and abs(L + fLo - lo) < 1e-12) else None,
-                                 cutHi=dhi if (np.isfinite(hi) and abs(L + fHi - hi) < 1e-12) else None))
-            else:
-                arcs.append(None)
-            seg = end + 1
-    m = len(starts)
-    pieces = dict(isArc=np.array(isArc, dtype=bool), start=np.array(starts, dtype=int), end=np.array(ends, dtype=int),
-                  p0=view.points[np.array(starts, dtype=int)] if m else np.zeros((0, 3)),
-                  p1=view.points[np.array(ends, dtype=int)] if m else np.zeros((0, 3)),
-                  center=np.zeros((m, 3)), E1=np.zeros((m, 3)), E2=np.zeros((m, 3)),
-                  rho=np.zeros(m), thLo=np.zeros(m), thHi=np.zeros(m))
-    for k, a in enumerate(arcs):
-        if a is not None:
-            for key in ('center', 'E1', 'E2', 'rho', 'thLo', 'thHi'):
-                pieces[key][k] = a[key]
-    view._pieces = (segPiece, pieces, arcs)
-    return view._pieces
-
-
-def _projectOnPrimitives(x, isArc, p0, p1, center, E1, E2, rho, thLo, thHi):
-    """Closest points to x (F, 3) on each row's primitives (F, M: segments
-    p0-p1, or arcs center + rho (cos th E1 + sin th E2), th in [thLo, thHi]):
-    returns the best (point (F, 3), slot (F,), parameter (F,): s along a
-    segment or th on an arc)."""
-    d = p1 - p0                                                     # segments
-    dd = np.einsum('fmi,fmi->fm', d, d)
-    sSeg = np.clip(np.einsum('fmi,fmi->fm', x[:, None] - p0, d) / np.maximum(dd, 1e-300), 0, 1)
-    ptSeg = p0 + sSeg[..., None] * d
-    v = x[:, None] - center                                          # arcs
-    psi = np.arctan2(np.einsum('fmi,fmi->fm', v, E2), np.einsum('fmi,fmi->fm', v, E1))
-    mid, half = (thLo + thHi) / 2, (thHi - thLo) / 2
-    delta = np.mod(psi - mid + np.pi, 2 * np.pi) - np.pi
-    th = mid + np.clip(delta, -half, half)
-    ptArc = center + rho[..., None] * (np.cos(th)[..., None] * E1 + np.sin(th)[..., None] * E2)
-    pts = np.where(isArc[..., None], ptArc, ptSeg)
-    par = np.where(isArc, th, sSeg)
-    dist = np.linalg.norm(pts - x[:, None], axis=2)
-    slot = np.argmin(dist, axis=1)
-    rows = np.arange(len(x))
-    return pts[rows, slot], slot, par[rows, slot]
-
-
-def _gatherPrimitives(views, fv, seg, neighbors):
-    """Per row: the pieces (_viewPieces) of view fv[f] that its segments
-    seg - neighbors .. seg + neighbors belong to (repeats allowed).  Returns
-    the arrays _projectOnPrimitives takes (F, M) and each slot's piece."""
-    used = np.unique(fv)
-    where = {int(v): k for k, v in enumerate(used)}
-    built = [_viewPieces(views[v]) for v in used]
-    nSeg = np.array([len(b[0]) for b in built])
-    segOffset = np.concatenate([[0], np.cumsum(nSeg)[:-1]])
-    nPiece = np.array([len(b[1]['isArc']) for b in built])
-    pieceOffset = np.concatenate([[0], np.cumsum(nPiece)[:-1]])
-    segPieceAll = np.concatenate([b[0] + pieceOffset[k] for k, b in enumerate(built)])
-    cat = lambda key: np.concatenate([b[1][key] for b in built])
-    u = np.array([where[int(v)] for v in fv])
-    segs = np.clip(seg[:, None] + np.arange(-neighbors, neighbors + 1)[None, :], 0, (nSeg[u] - 1)[:, None])
-    g = segPieceAll[segOffset[u][:, None] + segs]                  # global piece index
-    prims = tuple(cat(key)[g] for key in ('isArc', 'p0', 'p1', 'center', 'E1', 'E2', 'rho', 'thLo', 'thHi'))
-    return prims, g - pieceOffset[u][:, None]
-
-
-def _arcPointJacobians(items: list, n: int) -> list:
-    """dp/dq (3, n) of points on arcs of edge views (see _edgeJacobian), for
-    items (view, arc, th): the point at angle th, with a moving window's cut
-    end's motion if th is there.  Grouped by path joint, as the samples'."""
-    out = [None] * len(items)
-    groups = {}
-    for k, (view, arc, th) in enumerate(items):
-        groups.setdefault((id(view.samples.edge), arc['K']), []).append(k)
-    for (_, K), ks in groups.items():
-        base = items[ks[0]][0].samples.edge
-        arc0 = items[ks[0]][1]
-        R, o, post, q, rho = arc0['R'], arc0['o'], arc0['post'], arc0['q'], arc0['rho']
-        th = np.array([items[k][2] for k in ks])
-        p = (o + post[2] * R[:, 2])[None] + rho * (np.cos(th)[:, None] * R[:, 0] + np.sin(th)[:, None] * R[:, 1])
-        f = (th - arc0['phi0']) / q
-        zxp = np.cross(R[:, 2], p - o)                                   # (m, 3)
-        J = np.zeros((len(ks), 3, n))
-        J[:, :, base.cols[:K]] = spatialPointJacobian(base.chain, base.fk, int(K), p)
-        J[:, :, base.cols[K]] = f[:, None] * zxp
-        for m, k in enumerate(ks):
-            view, arc, _ = items[k]
-            Jk = arc['Rc'] @ J[m]
-            tangent = arc['Rc'] @ (q * zxp[m])                          # dp/du (u = local + f)
-            for cut, fEnd in ((arc['cutLo'], arc['fLo']), (arc['cutHi'], arc['fHi'])):
-                if cut is not None and np.any(cut) and abs(f[m] - fEnd) < 1e-12:
-                    Jk = Jk + np.outer(tangent, cut)
-            out[k] = Jk
-    return out
-
-
-# ---------------------------------------------------------------------------
 # Clearance of a tree
 # ---------------------------------------------------------------------------
 
@@ -683,14 +515,11 @@ class TreeClearance:
 
     MIN_LENGTH = 1e-5
     FLAT_REACH_RADII = 2.0      # flatEnds: pairs farther apart than this (round, in radii) stay round
-    REFINE_NEIGHBORS = 2        # refine: the pieces of the segments within this many of the closest
-    REFINE_ITERATIONS = 30      # refine: alternating projections
 
     def __init__(self, model: TreeModel, objects: list, pairs: list, bodyTransforms: list,
                  pairLabels: Optional[list] = None, proximal: Optional[dict] = None,
-                 windows=None, flatEnds: bool = False, refine: bool = True, spacing: Optional[float] = None):
+                 windows=None, flatEnds: bool = False, spacing: Optional[float] = None):
         self.flatEnds = flatEnds
-        self.refine = refine
         # straights longer than when built get more samples (evaluate);
         # samplePoints keeps the counts the objects were built with
         self.spacing = spacing
@@ -766,9 +595,8 @@ class TreeClearance:
 
     def largestSpacing(self, q: Optional[np.ndarray] = None) -> float:
         """The largest distance between consecutive samples of any object in
-        any configuration at q (default: the model's current state).  Sample
-        counts are fixed when the clearance is built, so a straight that has
-        grown since is sampled more sparsely than the spacing asked for."""
+        any configuration at q (default: the model's current state), with the
+        sample counts evaluate uses there (for clearanceErrorBudget)."""
         if q is not None:
             self.model.set_q(q)
         self._resampleStraights(self.model)             # as evaluate would at q
@@ -1119,85 +947,6 @@ class TreeClearance:
                     flatGradient[f] = unitF @ (JA - JB)
         self.lastFlatEnds = len(flatGradient)
 
-        # Phase 2c (refine): the closest points on the true center lines
-        # rather than on the polylines near the closest samples: over the
-        # pieces (_viewPieces: whole arcs, whole straights) around them,
-        # alternating projections (each exact in closed form) from the
-        # polyline's closest points, and the closest points of every pair of
-        # straights in closed form (alternating projections converge slowly
-        # between nearly parallel straights); the closer of the two.  Whole
-        # pieces, because along nearly parallel tubes the closest samples can
-        # be many segments from the closest points.  Not for pairs flat ends set.
-        arcJacobian = {}                                # (row, 'a'|'b') -> dp/dq (3, n)
-        if self.refine:
-            flatRows = np.zeros(len(fp), dtype=bool)
-            flatRows[list(flatGradient)] = True
-            todo = np.nonzero(~flatRows)[0]
-        if self.refine and len(todo):
-            PA, pieceA = _gatherPrimitives(views, fva[todo], ia[todo], self.REFINE_NEIGHBORS)
-            PB, pieceB = _gatherPrimitives(views, fvb[todo], ib[todo], self.REFINE_NEIGHBORS)
-            xb = pb[todo]
-            for _ in range(self.REFINE_ITERATIONS):
-                xa, slotA, parA = _projectOnPrimitives(xb, *PA)
-                xb, slotB, parB = _projectOnPrimitives(xa, *PB)
-            xa, slotA, parA = _projectOnPrimitives(xb, *PA)
-            dNew = np.linalg.norm(xa - xb, axis=1)
-            # straight x straight, in closed form
-            M = PA[0].shape[1]
-            sA = np.repeat(np.arange(M), M)
-            sB = np.tile(np.arange(M), M)
-            straight = ~PA[0][:, sA] & ~PB[0][:, sB]                   # (T, M*M)
-            if straight.any():
-                rr, cc = np.nonzero(straight)
-                a0, a1 = PA[1][rr, sA[cc]], PA[2][rr, sA[cc]]
-                b0, b1 = PB[1][rr, sB[cc]], PB[2][rr, sB[cc]]
-                u_, v_ = closestPointsOnSegments(a0, a1, b0, b1)
-                qa = a0 + u_[:, None] * (a1 - a0)
-                qb = b0 + v_[:, None] * (b1 - b0)
-                dd = np.full(straight.shape, np.inf)
-                dd[rr, cc] = np.linalg.norm(qa - qb, axis=1)
-                best = np.argmin(dd, axis=1)
-                use = dd[np.arange(len(todo)), best] < dNew
-                if use.any():
-                    lookup = np.full(straight.shape, -1)
-                    lookup[rr, cc] = np.arange(len(rr))
-                    hit = lookup[np.nonzero(use)[0], best[use]]
-                    xa[use], xb[use] = qa[hit], qb[hit]
-                    slotA[use], slotB[use] = sA[best[use]], sB[best[use]]
-                    parA[use], parB[use] = u_[hit], v_[hit]
-                    dNew[use] = dd[np.nonzero(use)[0], best[use]]
-            pa, pb, d = pa.copy(), pb.copy(), d.copy()
-            ia, ib, s, t = ia.copy(), ib.copy(), s.copy(), t.copy()
-            pa[todo], pb[todo], d[todo] = xa, xb, dNew
-            clearance[fc[todo], fp[todo]] = dNew - radii[fp[todo]]
-            pointsA[fc[todo], fp[todo]], pointsB[fc[todo], fp[todo]] = xa, xb
-            # back to (segment, parameter) for points on straights, and the
-            # derivatives of points on arcs
-            keys, items = [], []
-            rows = np.arange(len(todo))
-            for side, slot, par, piece, fv, x in (('a', slotA, parA, pieceA, fva, xa), ('b', slotB, parB, pieceB, fvb, xb)):
-                which = piece[rows, slot]
-                for k in range(len(todo)):
-                    view = views[fv[todo[k]]]
-                    _, pcs, arcs = _viewPieces(view)
-                    w = which[k]
-                    if arcs[w] is not None:
-                        keys.append((todo[k], side))
-                        items.append((view, arcs[w], par[k]))
-                        continue
-                    a, b = pcs['start'][w], pcs['end'][w]
-                    pts = view.points[a:b + 1]
-                    cum = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
-                    target = par[k] * cum[-1]
-                    j = int(np.clip(np.searchsorted(cum, target, side='right') - 1, 0, len(pts) - 2))
-                    span = cum[j + 1] - cum[j]
-                    local = float(np.clip((target - cum[j]) / span, 0, 1)) if span > 0 else 0.0
-                    if side == 'a':
-                        ia[todo[k]], s[todo[k]] = a + j, local
-                    else:
-                        ib[todo[k]], t[todo[k]] = a + j, local
-            arcJacobian = dict(zip(keys, _arcPointJacobians(items, n)))
-
         # Phase 3: derivatives of the segments' end points, grouped by object.
         # Slots 0, 1: A's segment ends; 2, 3: B's.  Each view point is
         # (1 - w) sample i0 + w sample i1.
@@ -1230,8 +979,6 @@ class TreeClearance:
         F = len(fp)
         dpa = (1 - s)[:, None, None] * J[:F] + s[:, None, None] * J[F:2 * F]
         dpb = (1 - t)[:, None, None] * J[2 * F:3 * F] + t[:, None, None] * J[3 * F:]
-        for (row, side), Jp in arcJacobian.items():
-            (dpa if side == 'a' else dpb)[row] = Jp
         positive = d > 0
         unit = np.zeros((F, 3))
         unit[positive] = (pa - pb)[positive] / d[positive, None]
@@ -1306,8 +1053,7 @@ def _jointPartLengths(tree: KinematicTree) -> tuple:
 
 
 def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = None,
-                       spacing: Optional[float] = None, rootOnAxis: bool = True, flatEnds: bool = False,
-                       refine: Optional[bool] = None):
+                       spacing: Optional[float] = None, rootOnAxis: bool = True, flatEnds: bool = False):
     """The TreeClearance of a KinematicTree's collision pairs in the given
     configurations (default: the current one), over the TreeModel of
     toPathTree(tree).  spacing: sample spacing along the center lines
@@ -1496,8 +1242,7 @@ def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = Non
     root = tree.Joints[0]
     rootProximal = {nodeName(0): np.linalg.inv(root.ProximalDubinsFrame().A) @ root.DubinsFrame().A}
     clearance = TreeClearance(model, objects, pairs, bodyTransforms(tree, configurations), labels,
-                              rootProximal, windows, flatEnds, refine=DEFAULT_REFINE if refine is None else refine,
-                              spacing=spacing)
+                              rootProximal, windows, flatEnds, spacing=spacing)
     return clearance, model, pairs
 
 
