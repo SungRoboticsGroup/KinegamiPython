@@ -5,6 +5,7 @@ Usage:
     python benchmarkCollisionAvoidance.py [--trees 25] [--first-seed 100] [--workers 8] [--out DIR]
     python benchmarkCollisionAvoidance.py --plot [--out DIR]
     python benchmarkCollisionAvoidance.py --flat-ends --out save/overnight/benchmarkFlat
+    python benchmarkCollisionAvoidance.py --max-violation 0.01 --out save/benchmark_maxviol
 
 For each tree (test_dubinsGradientDescent.randomTree with seed s, 4-8 joints and a
 branching probability chosen from the seed) and its configurations (current + 3 random,
@@ -84,14 +85,15 @@ def measure(result, run, configurations, seconds):
                 recordingSeconds=float(getattr(run, 'recordingSeconds', 0.0)))
 
 
-def runTree(seed, out, flatEnds=False):
+def runTree(seed, out, flatEnds=False, maxViolation=None):
     from dubinsGradientDescent import optimizeTreeLength
     from test_dubinsGradientDescent import randomTree
     from test_tubeClearance import randomConfigurations
     warnings.simplefilter('ignore')
     joints, branching = treeSpec(seed)
     label = f"seed{seed}_{joints}joints"
-    record = dict(seed=seed, label=label, joints=joints, branching=branching, flatEnds=flatEnds)
+    record = dict(seed=seed, label=label, joints=joints, branching=branching, flatEnds=flatEnds,
+                  maxViolation=maxViolation)
     try:
         tree = randomTree(seed, joints, branching)
         configurations = randomConfigurations(tree, 3, seed=7)
@@ -100,6 +102,9 @@ def runTree(seed, out, flatEnds=False):
         with open(os.path.join(trees, f"{label}_configs.json"), 'w') as f:
             json.dump([list(map(float, c)) for c in configurations], f)
         record['initialLinks'] = float(sum(l.path.length for l in tree.Links[1:]))
+        avoid = dict(avoidCollisions=True, configurations=configurations, flatEnds=flatEnds)
+        if maxViolation is not None:
+            avoid['max_inequality_violation'] = maxViolation * tree.r
 
         def save(name, result):
             result.save(os.path.join(trees, f"{label}_{name}.tree"), saveDir=False)
@@ -111,20 +116,17 @@ def runTree(seed, out, flatEnds=False):
         save('lengthOnly', short)
 
         start = time.time()
-        result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations,
-                                         flatEnds=flatEnds)
+        result, run = optimizeTreeLength(short, **avoid)
         record['twoStage'] = measure(result, run, configurations, lengthSeconds + (time.time() - start - run.recordingSeconds))
         save('twoStage', result)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         flatEnds=flatEnds)
+        result, run = optimizeTreeLength(tree, **avoid)
         record['direct'] = measure(result, run, configurations, (time.time() - start - run.recordingSeconds))
         save('direct', result)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         start='search', search='periodic', flatEnds=flatEnds)
+        result, run = optimizeTreeLength(tree, start='search', search='periodic', **avoid)
         record['periodic'] = measure(result, run, configurations, (time.time() - start - run.recordingSeconds))
         found = run.search
         record['periodic'].update(searchIndex=found.index, searchStates=found.states,
@@ -157,7 +159,7 @@ def run(args):
     seeds = [s for s in range(args.first_seed, args.first_seed + args.trees) if s not in done]
     print(f"{len(seeds)} trees to run ({len(done)} already in {path}), {args.workers} workers", flush=True)
     with multiprocessing.get_context('fork').Pool(args.workers) as pool:
-        for record in pool.imap_unordered(_runTree, [(s, args.out, args.flat_ends) for s in seeds]):
+        for record in pool.imap_unordered(_runTree, [(s, args.out, args.flat_ends, args.max_violation) for s in seeds]):
             with open(path, 'a') as f:
                 f.write(json.dumps(record) + '\n')
             status = 'ERROR' if 'error' in record else ' '.join(
@@ -258,6 +260,9 @@ def main():
     parser.add_argument('--out', default=OUT)
     parser.add_argument('--plot', action='store_true')
     parser.add_argument('--flat-ends', action='store_true')
+    parser.add_argument('--max-violation', type=float, default=None,
+                        help="max_inequality_violation for the collision-avoiding runs, in r "
+                             "(default: optimizeTreeLength's, r/2)")
     args = parser.parse_args()
     plot(args) if args.plot else run(args)
 

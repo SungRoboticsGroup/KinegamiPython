@@ -413,9 +413,34 @@ above).  21.7 min wall on 12 workers.
   (`save/benchmark_margin0/seed108/history.py`, `history.png`) shows the
   length flat at 18.8 from step ~180 to 502 while q drifts 1.6 and the
   smallest clearance flickers between -1e-5 and -1e-4 r; the projected
-  gradient stays ~0.7, so the run is sliding along contacts, not at a
-  minimum, and stops on 'no improvement for 200 iterations'.  With margin
-  1e-3 the same run reached 11.85 normally.  Not yet investigated further.
+  gradient stays ~0.7, so the run is not at a minimum, and stops on 'no
+  improvement for 200 iterations'.
+
+### seed108: the outer step overshoots a curved contact (2026-12-22)
+- Cause (`save/benchmark_margin0/seed108/stepAnatomy.py`, `scan.py`,
+  `scan.png`): at the plateau the projected step keeps configuration 3's
+  contact 'Joint 0 (proximal half) vs Link 1' tangent (Jg s = 0), but the
+  clearance is strongly curved along it: a smooth hump with its top at 0,
+  about -0.036 t^2 along the full step (|s| ~ 0.43, step_size 0.5).  Each
+  step predicts -0.35 to -0.45 in length, cuts 0.015-0.036 r into the tube,
+  and the inner loop's repair gives the length back (next states differ by
+  +-0.08).  The clearance gradient is right (matches finite differences
+  along the line); the margin-1e-3 run reached 11.85 by another route.
+- Restarts from plateau state 300 (`smallerSteps.py`, `restarts.png`):
+  step_size 0.5 stays at 18.78; 0.25 and 0.1 reach 11.773 (309 and 542
+  states); line_search=True 11.773 (132 states; it shrinks the first
+  steps because the node-condition error also grows there);
+  max_inequality_violation 0.01, 0.003 or 0.001 r: 11.773 in 112-126
+  states, 5-6 s (27 s for the stall).
+- Benchmark with max_inequality_violation = 0.01 r (default r/2;
+  `benchmarkCollisionAvoidance.py --max-violation 0.01`,
+  `save/benchmark_maxviol0.01/`): 65 of 75 collision-avoiding runs
+  identical; seed108 direct and periodic 18.78 -> 11.853 (107 -> 19 s, 123
+  -> 27 s); seed104 direct and periodic the same 54.12 in 231 and 145 s
+  instead of 510 and 378 (a slower creep of the same kind); 6 runs differ
+  by <= 2e-6.  Validity unchanged (all converged results valid, exact
+  clearance >= -1.8e-4 r).  Total time: direct 0.87x, periodic 0.84x,
+  two-stage and auto 1.00x.
 
 ## Fragility (`fragilityCollisionAvoidance.py`, 2026-12-22)
 Direct runs with margins 0, 1e-4, 5e-4, 1e-3, 2e-3 r and four starts
@@ -663,10 +688,12 @@ Gradient-descent integration only; Kinegami's own known issues are in
   Two-stage and direct runs, and two-stage from the rebuilt tree or from
   the length-only state (`q_initial`), can end in different minima (seed1:
   20.533 vs 20.853; seed107: rebuilding escaped 18.36 for 13.95).
-- **Stalls along contacts at margin 0** (seed108 direct and periodic,
-  18.78 vs 11.85 with margin 1e-3; see the benchmark rerun): the run keeps
-  moving along near-zero clearances without shortening until the
-  no-improvement rule stops it.
+- **Outer steps overshoot curved contacts** (seed108 direct and periodic
+  stall at 18.78; seed104 creeps): with max_inequality_violation r/2 a
+  step that cuts up to 0.5 r into a tube is kept and the inner loop undoes
+  its progress.  0.01 r fixes both on the benchmark at no cost (see
+  "seed108: the outer step overshoots a curved contact"); not yet the
+  default.
 - **Results before 2026-12-22 used the old defaults.**  The benchmark has
   been rerun (`save/benchmark_margin0/`); the fragility, comparison and
   flat-end runs (`save/overnight/`)
@@ -707,7 +734,9 @@ Gradient-descent integration only; Kinegami's own known issues are in
 In the order planned:
 1. **Rerun the comparison (and fragility) with the new defaults**, with
    recording on, and redo their summaries and plots (the benchmark is done:
-   `save/benchmark_margin0/`).  Investigate seed108's stall along contacts.
+   `save/benchmark_margin0/`).  Decide whether max_inequality_violation
+   defaults to 0.01 r (fixes seed108 and speeds up seed104; see Known
+   issues).
 2. **Default strategy:** decide from (1) whether `start='auto'` becomes the
    default (on the rerun benchmark: valid on 25/25, shortest within 0.01 on
    23, median 18 s, the cheapest collision-avoiding strategy), and
