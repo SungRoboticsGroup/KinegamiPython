@@ -2,12 +2,14 @@
 
 Notes carried over from Claude Code sessions in the NewGD repository, for
 bringing its optimizer (or its core ideas) into KinegamiPython.  Written
-2026-12-21; updated the same day once the submodule was set up.
+2026-12-21; updated the same day once the submodule was set up, and again
+with collision avoidance.
 
 ## Where the source is
 - Repository: https://github.com/SungRoboticsGroup/DubinsPathOptimization
 - **Here it is the git submodule `external/DubinsPathOptimization`**
-  (pinned at `b28fd66`), installed into `.venv` in editable mode as the
+  (pinned at `64e9395`, the NewGD branch `inequality-constraints`, not yet
+  pushed or merged into NewGD's `main`), installed into `.venv` in editable mode as the
   package `dubins_gd` (`requirements.txt` has
   `-e ./external/DubinsPathOptimization`).  After `git pull` in the
   submodule, commit the new pin here.
@@ -182,9 +184,76 @@ at the optimizer's result.  Points worth knowing:
   with a cutoff of 2r.  What is left is the per-pair k-d queries and
   preparing each object per configuration, about a third each.
 
+## Collision avoidance (`optimizeTreeLength(..., avoidCollisions=True)`)
+NewGD now takes inequality constraints g(q) >= 0 (its README: "Inequality
+constraints"); `clearanceInequality` passes it the clearances of every
+pair, in every configuration, within `cutoff` (default 2r) of
+`margin`.  `demoCollisionAvoidance.py` runs length-only and collision-
+avoiding optimization on a test tree and checks the results (node
+conditions on the returned tree, exact clearances, `detectCollisions` in
+every configuration); `inspectOverlaps.py` draws each overlapping pair
+close up with KinematicTree's verdict on it.  What was found:
+- **Stall at contacts (fixed in NewGD):** the first outer step stacked
+  crossed clearance rows as equalities; a run on `seed1_5joints` cycled
+  between three states (Patience, 123.2, 187 s).  With the exact
+  projected step it converges by the gradient rule (123.14, 28 s, every
+  state feasible, exact clearance >= -3.4e-5, no collisions).
+- **Local minima:** starting from the sprawling random tree, a part held by
+  a contact cannot pass through another, so direct runs end long
+  (seed1: 123 against 20.8 length-only; seed0 15.5 against 10.1; seed11 70
+  against 17.6; seed5 147 against 39).  **Two-stage** (length-only first,
+  then avoid collisions from its result) gave seed1 20.53, collision-free,
+  in 9 s, but fails when the length-only result overlaps deeply (tubes
+  through each other, clearances -1.5 to -2 r): Gauss-Newton cannot
+  separate them (seed5: no feasible state in 502 s; seed8: diverged).
+  Those runs predate the Patience fix below.
+- **Infeasible starts (fixed in NewGD):** Patience used to take the initial
+  state as its best; from an overlapping start shorter than every feasible
+  tree it restored that start (seed3 two-stage: node condition error 0.4).
+- **Stale pair set (open, next):** which pairs KinematicTree checks, and the
+  stretch it keeps of each, depend on the path window (pi r along the
+  path), so on the current link lengths; `buildTreeClearance` freezes them
+  from the starting tree.  On the seed3 two-stage result a fresh build has
+  8 pairs the frozen one lacks (and 5 it no longer checks).  Results can
+  have collisions the optimizer never saw (seed11: 4 two-stage, 1 direct).
+- **Round end caps (open):** tubes are round-ended in the clearance, flat in
+  KinematicTree.  Both overlaps left on the seed3 two-stage result (-0.13,
+  -0.15) are flat ends facing each other at an angle: false positives,
+  which KinematicTree correctly accepts.  When such a pair is a constraint
+  it pushes parts apart needlessly.
+- **BLAS threads:** on this machine (22 threads) complete QR and SVD of
+  ~60x100 matrices are 50-400x slower with multithreaded OpenBLAS; the
+  projected step's QR then takes 12 ms instead of 0.7 ms.  The clearance
+  and the plain optimizer are barely affected.  The scripts set
+  `OPENBLAS_NUM_THREADS=1`.
+
 ## Next steps
-- Make the clearance fast enough, then add it to the optimizer (as
-  constraints, maybe a penalty first), and compare with PSO.
+1. **Window at every evaluation:** take every pair the structure allows
+   (not the same link cluster, not two halves of one joint) and apply the
+   path window in `TreeClearance.evaluate` from the current lengths
+   (clip samples by arc length, drop pairs wholly inside).  Continuous: a
+   pair enters at path distance pi r, where curvature <= 1/r guarantees a
+   chord >= 2r (clearance >= 0).  Validate against fresh builds at random
+   states.
+2. **Safety net:** `optimizeTreeLength` runs `detectCollisions` in every
+   configuration on its result and reports it.
+3. **Flat end caps:** where a closest point is at a physical end (not a
+   window edge), use the end disc: disc to the other center line minus its
+   radius, or disc to disc; take max(round, disc-based) so it stays
+   conservative and has a gradient in deep overlaps.  Gradient by the
+   envelope theorem with the end frame's rotation.  Validate against dense
+   disc sampling and KinematicTree's verdicts (46 "round only"
+   disagreements now).
+4. **Binary search along the descent (user's idea):** run the whole descent
+   without collision checking, keeping its states (`result.q_history`); if
+   the result collides, binary-search the saved states for the most recent
+   (presumably shortest) collision-free one.  A more advanced version would
+   check every N outer steps.  Avoids separating deep overlaps, where
+   two-stage fails.  (Collisions need not be monotone along the descent:
+   binary search finds *a* boundary, not necessarily the last valid state.)
+   Could also seed a collision-avoiding run from the state found.
+5. Tests in KinegamiPython for `avoidCollisions`; the slow direct runs
+   (seed3 1073 s, seed5 853 s); compare with PSO.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

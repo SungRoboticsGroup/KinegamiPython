@@ -269,17 +269,63 @@ def fromPathTree(tree: KinematicTree, pathTree: PathTree, inPlace: bool = False)
     return result
 
 
-def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True,
+def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = None,
+                        margin: float = 0.0, cutoff: Optional[float] = None,
+                        spacing: Optional[float] = None, ignoreInitialOverlaps: bool = False,
+                        rootOnAxis: bool = True):
+    """The tubes' clearances (tubeClearance.py) as inequality constraints for
+    dubins_gd.optimize_tree: g = clearance - margin >= 0 for every pair
+    KinematicTree checks, in every configuration (default: the current one).
+
+    Only pairs within `cutoff` (default 2r) of the margin are reported, so
+    the number of rows changes as the tree moves.  With
+    ignoreInitialOverlaps, pairs that overlap (clearance < 0) in the initial
+    tree are left out in that configuration, as the PSO optimizer tolerates
+    collisions a tree already had; otherwise the optimizer tries to separate
+    them.  Returns (inequality, clearance): the function to pass to
+    optimize_tree, and the TreeClearance it evaluates."""
+    from tubeClearance import buildTreeClearance            # (tubeClearance imports this module)
+    clearance, model, _ = buildTreeClearance(tree, configurations, spacing, rootOnAxis)
+    cutoff = 2 * tree.r if cutoff is None else cutoff
+    initial = clearance.evaluate()
+    ignore = (initial.clearance < 0) if ignoreInitialOverlaps else np.zeros_like(initial.clearance, dtype=bool)
+
+    def inequality(optimizerModel):
+        result = clearance.evaluate(optimizerModel.get_q(), cutoff=margin + cutoff)
+        rows = np.isfinite(result.clearance) & ~ignore
+        return result.clearance[rows] - margin, result.gradient[rows]
+    return inequality, clearance
+
+
+def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollisions: bool = False,
+                       configurations: Optional[list] = None, margin: float = 0.0,
+                       cutoff: Optional[float] = None, spacing: Optional[float] = None,
+                       ignoreInitialOverlaps: bool = False,
                        **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
     every joint on its axis of motion.  Returns the optimized copy and
     optimize_tree's run (run.tree_after is the optimized PathTree,
-    run.result.message says why it stopped).  Collisions are not checked.
+    run.result.message says why it stopped).
+
+    avoidCollisions: also keep the tubes from overlapping (by more than
+    margin's opposite: clearance >= margin) in every configuration given
+    (default: the current one), as inequality constraints
+    (clearanceInequality; cutoff, spacing and ignoreInitialOverlaps go to
+    it).  The clearance treats tubes as round-ended, so it is slightly
+    conservative next to flat ends.  Without it, collisions are not checked.
 
     The iteration budget max_iter_before_final_pass defaults to 50000, as in
     NewGD's sweeps (experiments.BASE_KWARGS), rather than optimize_tree's
-    500, which stops random 5-7 joint trees well before they converge."""
+    500, which stops random 5-7 joint trees well before they converge.  With
+    avoidCollisions, max_inequality_violation defaults to r/2: a step that
+    leaves two tubes overlapping by more than half a radius is halved, so a
+    step cannot carry one tube through another."""
     optimizeKwargs.setdefault('max_iter_before_final_pass', 50000)
+    if avoidCollisions:
+        inequality, _ = clearanceInequality(tree, configurations, margin, cutoff, spacing,
+                                            ignoreInitialOverlaps, rootOnAxis)
+        optimizeKwargs['inequality'] = inequality
+        optimizeKwargs.setdefault('max_inequality_violation', tree.r / 2)
     run = optimize_tree(toPathTree(tree, rootOnAxis), **optimizeKwargs)
     return fromPathTree(tree, run.tree_after), run
