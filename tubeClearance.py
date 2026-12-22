@@ -206,6 +206,8 @@ class _Samples:
     points: np.ndarray
     param: np.ndarray
     jacAt: object
+    edge: object = None                  # for an edge: its _EdgeBase (current configuration)
+    rotation: Optional[np.ndarray] = None  # and the rotation taking it to this configuration
 
 
 @dataclass
@@ -278,7 +280,8 @@ def _edgeJacobian(base: _EdgeBase, idx: np.ndarray, n: int) -> np.ndarray:
 def _edgeInConfiguration(base: _EdgeBase, g: np.ndarray, n: int) -> _Samples:
     R, t = g[:3, :3], g[:3, 3]
     return _Samples(base.points @ R.T + t, base.param,
-                    lambda idx: np.einsum('ij,vjn->vin', R, _edgeJacobian(base, np.asarray(idx), n)))
+                    lambda idx: np.einsum('ij,vjn->vin', R, _edgeJacobian(base, np.asarray(idx), n)),
+                    edge=base, rotation=R)
 
 
 def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
@@ -384,33 +387,27 @@ def closestPointsOnSegments(p1, q1, p2, q2):
     return s, t
 
 
-def closestOnPolylines(A: _Prepared, B: _Prepared, upper: float = np.inf, neighbors: int = 2):
-    """The closest points of two sampled center lines, as (distance, segment
-    of A, parameter on it, segment of B, parameter on it), from the segments
-    within `neighbors` of the closest pair of samples (found with a k-d tree
-    of the larger one).  None if either has fewer than 2 points, or if no
+def closestSamples(A: _Prepared, B: _Prepared, upper: float = np.inf):
+    """The indices (i, j) of the closest pair of samples of A and B (with a k-d
+    tree of the larger one), or None if either has fewer than 2 points or no
     pair of samples is within `upper`."""
     if len(A.points) < 2 or len(B.points) < 2:
         return None
     if len(A.points) <= len(B.points):
         d, nearest = B.tree.query(A.points, distance_upper_bound=upper)
         i = int(np.argmin(d))
-        j = int(nearest[i]) if np.isfinite(d[i]) else -1
-    else:
-        d, nearest = A.tree.query(B.points, distance_upper_bound=upper)
-        j = int(np.argmin(d))
-        i = int(nearest[j]) if np.isfinite(d[j]) else -1
-    if j < 0 or i < 0:
-        return None
-    segA = np.arange(max(0, i - neighbors), min(len(A.points) - 1, i + neighbors))
-    segB = np.arange(max(0, j - neighbors), min(len(B.points) - 1, j + neighbors))
-    sa, sb = np.repeat(segA, len(segB)), np.tile(segB, len(segA))
-    s, t = closestPointsOnSegments(A.points[sa], A.points[sa + 1], B.points[sb], B.points[sb + 1])
-    pa = A.points[sa] + s[:, None] * (A.points[sa + 1] - A.points[sa])
-    pb = B.points[sb] + t[:, None] * (B.points[sb + 1] - B.points[sb])
-    dist = np.linalg.norm(pa - pb, axis=1)
-    m = int(np.argmin(dist))
-    return dist[m], int(sa[m]), float(s[m]), int(sb[m]), float(t[m])
+        return (i, int(nearest[i])) if np.isfinite(d[i]) else None
+    d, nearest = A.tree.query(B.points, distance_upper_bound=upper)
+    j = int(np.argmin(d))
+    return (int(nearest[j]), j) if np.isfinite(d[j]) else None
+
+
+def _neighborSegments(i: np.ndarray, count: np.ndarray, neighbors: int) -> np.ndarray:
+    """For closest samples i of polylines with `count` points: the 2*neighbors
+    segment indices around each (shape (F, 2*neighbors)), clamped into the
+    polyline (so short polylines repeat segments, which does no harm)."""
+    offsets = np.arange(-neighbors, neighbors)
+    return np.clip(i[:, None] + offsets[None, :], 0, (count - 2)[:, None])
 
 
 # ---------------------------------------------------------------------------
@@ -447,13 +444,21 @@ class TreeClearance:
         self.bodyTransforms = bodyTransforms
         self.pairLabels = pairLabels or [f"{a}-{b}" for a, b in pairs]
 
-    def evaluate(self, q: Optional[np.ndarray] = None, cutoff: Optional[float] = None) -> ClearanceResult:
+    def evaluate(self, q: Optional[np.ndarray] = None, cutoff: Optional[float] = None,
+                 neighbors: int = 2) -> ClearanceResult:
         """The clearances at q (default: the model's current state; given q is
         set on the model).  cutoff: if given, pairs whose clearance is more
         than this are not measured (left at inf): those whose bounding boxes
         are that far apart, or that have no samples that close (so a pair
         within about half a sample spacing of the cutoff may be left out).
-        An optimizer only needs the pairs near contact."""
+        An optimizer only needs the pairs near contact.
+
+        In three phases: the closest samples of each pair (k-d trees, one
+        query per pair); the closest points on the segments around them (one
+        vectorized call for every pair in every configuration); and the
+        derivatives of the points those lie between (an edge sample's in
+        configuration c is G_c's rotation times its current one, so each is
+        computed once for all configurations, grouped by object)."""
         model = self.model
         if q is not None:
             model.set_q(q)
@@ -470,39 +475,101 @@ class TreeClearance:
                             origins[(node, which)] = (world[0], Jw[0])
         edgeBase = {k: _edgeSamples(obj, model, sectionFK)
                     for k, obj in enumerate(self.objects) if isinstance(obj, EdgeObject)}
-        C, P = len(self.bodyTransforms), len(self.pairs)
+        C, P, K = len(self.bodyTransforms), len(self.pairs), len(self.objects)
         clearance = np.full((C, P), np.inf)
         gradient = np.zeros((C, P, n))
         pointsA, pointsB = np.full((C, P, 3), np.nan), np.full((C, P, 3), np.nan)
+        pairA = np.array([a for a, _ in self.pairs], dtype=int)
+        pairB = np.array([b for _, b in self.pairs], dtype=int)
+        radius = np.array([obj.radius for obj in self.objects])
+        radii = radius[pairA] + radius[pairB]
+        upper = np.full(P, np.inf) if cutoff is None else cutoff + radii
+
+        # Phase 1: prepare every object in every configuration, and find each
+        # pair's closest samples.
+        prepared = []                                   # [c][k]
+        found = []                                      # (c, p, i, j)
         for c, G in enumerate(self.bodyTransforms):
-            prepared = {}
+            objs = []
             for k, obj in enumerate(self.objects):
                 samples = (_edgeInConfiguration(edgeBase[k], G[obj.body], n) if isinstance(obj, EdgeObject)
                            else _frameSamples(obj, origins, G, n))
-                prepared[k] = _Prepared(samples, obj.window)
-            for p, (a, b) in enumerate(self.pairs):
-                A, B = prepared[a], prepared[b]
-                radii = self.objects[a].radius + self.objects[b].radius
-                upper = np.inf
-                if cutoff is not None:
-                    upper = cutoff + radii
-                    gap = np.linalg.norm(np.maximum(0, np.maximum(A.lo - B.hi, B.lo - A.hi)))
-                    if gap > upper:
-                        continue
-                found = closestOnPolylines(A, B, upper)
-                if found is None:
-                    continue
-                dist, ia, s, ib, t = found
-                pa = A.points[ia] + s * (A.points[ia + 1] - A.points[ia])
-                pb = B.points[ib] + t * (B.points[ib + 1] - B.points[ib])
-                clearance[c, p] = dist - radii
-                pointsA[c, p], pointsB[c, p] = pa, pb
-                if dist > 0:
-                    Ja = A.jacAt(np.array([ia, ia + 1]))
-                    Jb = B.jacAt(np.array([ib, ib + 1]))
-                    dpa = (1 - s) * Ja[0] + s * Ja[1]
-                    dpb = (1 - t) * Jb[0] + t * Jb[1]
-                    gradient[c, p] = (pa - pb) @ (dpa - dpb) / dist
+                objs.append(_Prepared(samples, obj.window))
+            prepared.append(objs)
+            candidates = np.arange(P)
+            if cutoff is not None:                      # bounding boxes, for all pairs at once
+                lo = np.array([o.lo for o in objs])
+                hi = np.array([o.hi for o in objs])
+                gap = np.linalg.norm(np.maximum(0, np.maximum(lo[pairA] - hi[pairB], lo[pairB] - hi[pairA])), axis=1)
+                candidates = np.nonzero(gap <= upper)[0]
+            for p in candidates:
+                ij = closestSamples(objs[pairA[p]], objs[pairB[p]], upper[p])
+                if ij is not None:
+                    found.append((c, p, ij[0], ij[1]))
+        if not found:
+            return ClearanceResult(clearance, gradient, pointsA, pointsB)
+        fc, fp, fi, fj = (np.array(col) for col in zip(*found))
+
+        # Phase 2: every prepared object's points in one array, and the closest
+        # points on the segments around each pair's closest samples, at once.
+        start = np.zeros((C, K), dtype=int)
+        count = np.zeros((C, K), dtype=int)
+        chunks, total = [], 0
+        for c in range(C):
+            for k in range(K):
+                pts = prepared[c][k].points
+                start[c, k], count[c, k] = total, len(pts)
+                chunks.append(pts)
+                total += len(pts)
+        allPoints = np.concatenate(chunks)
+        a, b = pairA[fp], pairB[fp]
+        segA = _neighborSegments(fi, count[fc, a], neighbors)          # (F, 2*neighbors), local
+        segB = _neighborSegments(fj, count[fc, b], neighbors)
+        m = segA.shape[1]
+        sa = np.repeat(segA, m, axis=1)                                 # (F, m*m) combinations
+        sb = np.tile(segB, (1, m))
+        ga = (start[fc, a][:, None] + sa).ravel()
+        gb = (start[fc, b][:, None] + sb).ravel()
+        s_, t_ = closestPointsOnSegments(allPoints[ga], allPoints[ga + 1], allPoints[gb], allPoints[gb + 1])
+        pa = allPoints[ga] + s_[:, None] * (allPoints[ga + 1] - allPoints[ga])
+        pb = allPoints[gb] + t_[:, None] * (allPoints[gb + 1] - allPoints[gb])
+        dist = np.linalg.norm(pa - pb, axis=1).reshape(len(fp), m * m)
+        best = np.argmin(dist, axis=1)
+        rows = np.arange(len(fp))
+        flat = rows * m * m + best
+        ia, ib = sa[rows, best], sb[rows, best]
+        s, t = s_[flat], t_[flat]
+        pa, pb, d = pa[flat], pb[flat], dist[rows, best]
+        clearance[fc, fp] = d - radii[fp]
+        pointsA[fc, fp], pointsB[fc, fp] = pa, pb
+
+        # Phase 3: derivatives of the segments' end points, grouped by object.
+        # Slots 0, 1: A's segment ends; 2, 3: B's.
+        reqObj = np.concatenate([a, a, b, b])
+        reqC = np.tile(fc, 4)
+        reqLocal = np.concatenate([ia, ia + 1, ib, ib + 1])
+        J = np.zeros((len(reqObj), 3, n))
+        for k in np.unique(reqObj):
+            mine = np.nonzero(reqObj == k)[0]
+            if isinstance(self.objects[k], EdgeObject):
+                # sample indices (into the object's samples, the same in every
+                # configuration), computed once, then rotated per configuration
+                sample = np.array([prepared[c][k].index[i] for c, i in zip(reqC[mine], reqLocal[mine])])
+                uniq, inverse = np.unique(sample, return_inverse=True)
+                J0 = _edgeJacobian(edgeBase[k], uniq, n)[inverse]
+                R = np.array([prepared[c][k].samples.rotation for c in range(C)])[reqC[mine]]
+                J[mine] = np.einsum('mij,mjn->min', R, J0)
+            else:
+                for c in np.unique(reqC[mine]):
+                    rowsC = mine[reqC[mine] == c]
+                    J[rowsC] = prepared[c][k].jacAt(reqLocal[rowsC])
+        F = len(fp)
+        dpa = (1 - s)[:, None, None] * J[:F] + s[:, None, None] * J[F:2 * F]
+        dpb = (1 - t)[:, None, None] * J[2 * F:3 * F] + t[:, None, None] * J[3 * F:]
+        positive = d > 0
+        unit = np.zeros((F, 3))
+        unit[positive] = (pa - pb)[positive] / d[positive, None]
+        gradient[fc, fp] = np.einsum('fi,fin->fn', unit, dpa - dpb)
         return ClearanceResult(clearance, gradient, pointsA, pointsB)
 
 

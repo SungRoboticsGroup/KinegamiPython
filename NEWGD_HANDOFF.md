@@ -173,11 +173,14 @@ at the optimizer's result.  Points worth knowing:
 - Speed: the closest samples come from k-d trees, Jacobians are computed only
   for the few points around each closest pair, and `evaluate(q, cutoff=...)`
   skips pairs farther apart than the cutoff (bounding boxes, then the k-d
-  query's distance bound), measuring the rest exactly as without it.  On 5-7
-  joint trees in 4 configurations: 0.17-0.59 s exact (was 0.56-2.36 s), and
-  0.05-0.13 s with a cutoff of 2r.  What is left is mostly Python overhead
-  per pair and configuration (~0.2 ms); batching the pairs' segment
-  refinement and Jacobians would be the next step if needed.
+  query's distance bound), measuring the rest exactly as without it.
+  `evaluate` runs in three phases: one k-d query per pair for its closest
+  samples, then one vectorized closest-point call over every pair in every
+  configuration, then the derivatives grouped by object (an edge sample's is
+  computed once and rotated per configuration).  On 5-7 joint trees in 4
+  configurations: 0.03-0.25 s exact (0.56-2.36 s at first), 0.017-0.049 s
+  with a cutoff of 2r.  What is left is the per-pair k-d queries and
+  preparing each object per configuration, about a third each.
 
 ## Next steps
 - Make the clearance fast enough, then add it to the optimizer (as
