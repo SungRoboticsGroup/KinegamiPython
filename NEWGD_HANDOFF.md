@@ -156,7 +156,8 @@ mapping and the node conditions.  Points worth knowing:
 ## Clearance (`tubeClearance.py`)
 The first step toward collision handling: the clearance (center-line distance
 minus radii) of every pair KinematicTree checks (`collisionCandidates`, same
-windows), in any number of configurations, with its gradient in the
+windows, recomputed from the current link lengths at every evaluation: see
+"Stale windows" below), in any number of configurations, with its gradient in the
 optimizer's global q (`buildTreeClearance(tree, configurations)` returns a
 `TreeClearance`; `.evaluate(q)`).  Validated in `test_tubeClearance.py`
 against exact distances computed independently from Kinegami's own geometry,
@@ -166,12 +167,12 @@ at the optimizer's result.  Points worth knowing:
   confirmed numerically, unchanged to 7e-9 after the joints moved along
   their axes.
 - Tubes are treated as round-ended, so the clearance is conservative next to
-  flat ends: 46 of ~3900 pair verdicts overlapped only for that reason.
+  flat ends: 36 of ~3900 pair verdicts overlapped only for that reason.
 - The `PathTree` root has no proximal segments, so the root's proximal part
   is passed separately (`TreeClearance(proximal=...)`).
 - Arcs are sampled for an angle of pi, so the chord error (spacing^2/(8r),
-  3e-4 r at the default spacing r/20) holds for any q; sample counts and
-  windows are frozen when the `TreeClearance` is built.
+  3e-4 r at the default spacing r/20) holds for any q; sample counts are
+  frozen when the `TreeClearance` is built (straights are exact with any).
 - Speed: the closest samples come from k-d trees, Jacobians are computed only
   for the few points around each closest pair, and `evaluate(q, cutoff=...)`
   skips pairs farther apart than the cutoff (bounding boxes, then the k-d
@@ -182,7 +183,9 @@ at the optimizer's result.  Points worth knowing:
   computed once and rotated per configuration).  On 5-7 joint trees in 4
   configurations: 0.03-0.25 s exact (0.56-2.36 s at first), 0.017-0.049 s
   with a cutoff of 2r.  What is left is the per-pair k-d queries and
-  preparing each object per configuration, about a third each.
+  preparing each object per configuration, about a third each.  With every
+  structure pair and live windows (51-291 pairs on 4-7 joint trees): 24-349
+  ms exact, 19-78 ms with a cutoff of 2r (single-threaded BLAS).
 
 ## Collision avoidance (`optimizeTreeLength(..., avoidCollisions=True)`)
 NewGD now takes inequality constraints g(q) >= 0 (its README: "Inequality
@@ -198,29 +201,55 @@ close up with KinematicTree's verdict on it.  What was found:
   between three states (Patience, 123.2, 187 s).  With the exact
   projected step it converges by the gradient rule (123.14, 28 s, every
   state feasible, exact clearance >= -3.4e-5, no collisions).
-- **Local minima:** starting from the sprawling random tree, a part held by
-  a contact cannot pass through another, so direct runs end long
+- **Long direct runs were mostly stale windows:** with the windows frozen
+  from the sprawling random tree, parts adjacent along the path stayed
+  measured against each other as links shortened, and direct runs ended long
   (seed1: 123 against 20.8 length-only; seed0 15.5 against 10.1; seed11 70
-  against 17.6; seed5 147 against 39).  **Two-stage** (length-only first,
-  then avoid collisions from its result) gave seed1 20.53, collision-free,
-  in 9 s, but fails when the length-only result overlaps deeply (tubes
-  through each other, clearances -1.5 to -2 r): Gauss-Newton cannot
-  separate them (seed5: no feasible state in 502 s; seed8: diverged).
-  Those runs predate the Patience fix below.
+  against 17.6; seed5 147 against 39) and slow (11-18 min on 6-7 joints).
+  With live windows (below) direct runs on seed0 and seed1 end at 10.095 and
+  20.848, collision-free, in 11 and 44 s.  **Two-stage** (length-only
+  first, then avoid collisions from its result) gave seed1 20.53; before the
+  fixes it failed when the length-only result overlapped deeply (tubes
+  through each other, clearances -1.5 to -2 r: seed5 no feasible state in
+  502 s, seed8 diverged).  `compareCollisionAvoidance.py` runs the three
+  (length only, two-stage, direct) on six random trees with the checks, and
+  saves the trees; its full results with the fixes are still to be
+  recorded here.
 - **Infeasible starts (fixed in NewGD):** Patience used to take the initial
   state as its best; from an overlapping start shorter than every feasible
   tree it restored that start (seed3 two-stage: node condition error 0.4).
-- **Stale pair set (open, next):** which pairs KinematicTree checks, and the
-  stretch it keeps of each, depend on the path window (pi r along the
-  path), so on the current link lengths; `buildTreeClearance` freezes them
-  from the starting tree.  On the seed3 two-stage result a fresh build has
-  8 pairs the frozen one lacks (and 5 it no longer checks).  Results can
-  have collisions the optimizer never saw (seed11: 4 two-stage, 1 direct).
+- **Stale windows (fixed):** which stretch of each pair KinematicTree checks
+  depends on the path window (parts less than pi r apart along the path are
+  cut back or left out), so on the current link lengths and, for prismatic
+  joints, the configuration; `buildTreeClearance` used to freeze it from the
+  starting tree (the seed3 two-stage result had 8 pairs a fresh build
+  checked and the frozen one did not).  Now `TreeClearance` holds every pair
+  of the collision structure (which pairs is a matter of structure only) and
+  a window function, recomputed at every `evaluate` in each configuration
+  exactly as `collisionCandidates` computes it; windowed pairs measure a
+  clipped view of their cut part, its ends interpolated between samples, and
+  the gradient includes the ends' motion (the cut point slides as links
+  change length: without that term a pair measured at the cut had gradient
+  0 against a finite difference of -1).  A pair enters the window at path
+  distance pi r, where curvature <= 1/r guarantees a chord >= 2r, so the
+  clearance does not jump.  Parts shorter than 1e-5 are not measured, as
+  KinematicTree.collision skips them.  Checked in `test_tubeClearance.py`:
+  the same pairs measured as KinematicTree in every configuration; built on
+  a tree and evaluated after length-only optimization (241 -> 21), equal to
+  a fresh build to 4e-9; gradients to 1.4e-8.  `buildTreeClearance` now
+  returns the structure pairs; `checkedPairs(tree, pairs)` gives
+  KinematicTree's candidate for each in a configuration.
 - **Round end caps (open):** tubes are round-ended in the clearance, flat in
   KinematicTree.  Both overlaps left on the seed3 two-stage result (-0.13,
   -0.15) are flat ends facing each other at an angle: false positives,
   which KinematicTree correctly accepts.  When such a pair is a constraint
   it pushes parts apart needlessly.
+- **Small turns in rebuilt links (fixed in the adapter):** `LinkCSC` builds
+  no elbow for a turn below its `EPSILON` (0.01 rad by default) and goes
+  straight on; after a small turn and a long straight its own consistency
+  check fails (seed3 two-stage: theta1 0.0042 before a straight of 4.2, off
+  by 0.018).  `fromPathTree` then rebuilds that link with `EPSILON = 1e-6`
+  (`EXACT_LINK_EPSILON`), so it follows the optimized path exactly.
 - **BLAS threads:** on this machine (22 threads) complete QR and SVD of
   ~60x100 matrices are 50-400x slower with multithreaded OpenBLAS; the
   projected step's QR then takes 12 ms instead of 0.7 ms.  The clearance
@@ -228,23 +257,16 @@ close up with KinematicTree's verdict on it.  What was found:
   `OPENBLAS_NUM_THREADS=1`.
 
 ## Next steps
-1. **Window at every evaluation:** take every pair the structure allows
-   (not the same link cluster, not two halves of one joint) and apply the
-   path window in `TreeClearance.evaluate` from the current lengths
-   (clip samples by arc length, drop pairs wholly inside).  Continuous: a
-   pair enters at path distance pi r, where curvature <= 1/r guarantees a
-   chord >= 2r (clearance >= 0).  Validate against fresh builds at random
-   states.
-2. **Safety net:** `optimizeTreeLength` runs `detectCollisions` in every
+1. **Safety net:** `optimizeTreeLength` runs `detectCollisions` in every
    configuration on its result and reports it.
-3. **Flat end caps:** where a closest point is at a physical end (not a
+2. **Flat end caps:** where a closest point is at a physical end (not a
    window edge), use the end disc: disc to the other center line minus its
    radius, or disc to disc; take max(round, disc-based) so it stays
    conservative and has a gradient in deep overlaps.  Gradient by the
    envelope theorem with the end frame's rotation.  Validate against dense
-   disc sampling and KinematicTree's verdicts (46 "round only"
+   disc sampling and KinematicTree's verdicts (36 "round only"
    disagreements now).
-4. **Binary search along the descent (user's idea):** run the whole descent
+3. **Binary search along the descent (user's idea):** run the whole descent
    without collision checking, keeping its states (`result.q_history`); if
    the result collides, binary-search the saved states for the most recent
    (presumably shortest) collision-free one.  A more advanced version would
@@ -252,8 +274,8 @@ close up with KinematicTree's verdict on it.  What was found:
    two-stage fails.  (Collisions need not be monotone along the descent:
    binary search finds *a* boundary, not necessarily the last valid state.)
    Could also seed a collision-avoiding run from the state found.
-5. Tests in KinegamiPython for `avoidCollisions`; the slow direct runs
-   (seed3 1073 s, seed5 853 s); compare with PSO.
+4. Tests in KinegamiPython for `avoidCollisions`; record
+   `compareCollisionAvoidance.py`'s results with the fixes; compare with PSO.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

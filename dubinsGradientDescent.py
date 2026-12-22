@@ -245,6 +245,9 @@ def _orthonormalized(T: np.ndarray) -> np.ndarray:
     return T
 
 
+EXACT_LINK_EPSILON = 1e-6     # fromPathTree's fallback LinkCSC EPSILON (see there)
+
+
 def fromPathTree(tree: KinematicTree, pathTree: PathTree, inPlace: bool = False) -> KinematicTree:
     """A copy of `tree` (or `tree` itself, with inPlace) with each joint's
     pose set from its node frame in pathTree, and each link rebuilt along its
@@ -264,7 +267,17 @@ def fromPathTree(tree: KinematicTree, pathTree: PathTree, inPlace: bool = False)
         start = result.Joints[result.Parents[i]].DistalDubinsFrame()
         end = result.Joints[i].ProximalDubinsFrame()
         path = pathFromEdge(fk.edges[nodeName(i)].T_frames, result.r, start, end)
-        result.Links[i] = makeLink(result.r, start, end, result.maxAnglePerElbow, path=path)
+        try:
+            result.Links[i] = makeLink(result.r, start, end, result.maxAnglePerElbow, path=path)
+        except AssertionError:
+            # LinkCSC builds no elbow for a turn below its EPSILON (0.01 by
+            # default) and goes straight on; after a small turn and a long
+            # straight, its own consistency check then fails (the second
+            # elbow starts tMag * theta from where the straight ends: 0.018
+            # for theta 0.0042, tMag 4.2).  Build the elbow instead, so the
+            # link follows the optimized path exactly.
+            result.Links[i] = makeLink(result.r, start, end, result.maxAnglePerElbow, path=path,
+                                       EPSILON=EXACT_LINK_EPSILON)
     result.recomputeBoundingBall()
     return result
 

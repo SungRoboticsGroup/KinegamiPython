@@ -223,6 +223,33 @@ def testEmptyLink():
         checkRoundTrip(withWaypoint, label + " (empty link)")
 
 
+def testSmallTurnBeforeLongStraight():
+    """fromPathTree rebuilds a link whose first turn is below LinkCSC's EPSILON
+    (0.01) and followed by a long straight: LinkCSC with its default EPSILON
+    skips the turn and fails its own check, so fromPathTree builds the elbow
+    (seen after a collision-avoiding optimization: theta1 0.0042, straight
+    4.2)."""
+    tree = trees()["seed1_5joints"]
+    pathTree = toPathTree(tree)
+    child = 1
+    joints = pathTree.edge(nodeName(child)).chain.joints      # Rx, ArcY, Tx, Rx, ArcY, Rx
+    joints[1].q, joints[2].q = 0.0042, 5.0
+    if joints[4].q < 0.05:
+        joints[4].q = 0.5                                     # a second elbow to check against
+    rebuilt = fromPathTree(tree, pathTree)
+    link = rebuilt.Links[child]
+    assert abs(link.path.theta1 - 0.0042) < 1e-9 and link.elbow1 is not None
+    start = rebuilt.Joints[rebuilt.Parents[child]].DistalDubinsFrame()
+    end = rebuilt.Joints[child].ProximalDubinsFrame()
+    assert np.linalg.norm(link.path.turn1end + link.path.tMag * link.path.tUnit - link.path.turn2start) < 1e-9
+    try:
+        LinkCSC(rebuilt.r, start, end, rebuilt.maxAnglePerElbow, path=link.path)
+        raise RuntimeError("LinkCSC with its default EPSILON no longer fails here; the fallback may be unneeded")
+    except AssertionError:
+        pass
+    return f"link {child}: theta1 {link.path.theta1:.4f}, straight {link.path.tMag:.2f}, elbow built"
+
+
 def testOptimizeShortens():
     """A full run: shorter, valid, joints still on their axes, links matching the edges."""
     tree = trees()["seed1_5joints"]
@@ -283,7 +310,7 @@ def testOptimizeInBentConfiguration():
 
 if __name__ == '__main__':
     tests = [testConditions, testCscParameters, testReproducesTree, testRoundTrip,
-             testNonzeroStates, testEmptyLink, testOptimizeShortens, testOptimizeInBentConfiguration]
+             testNonzeroStates, testEmptyLink, testSmallTurnBeforeLongStraight, testOptimizeShortens, testOptimizeInBentConfiguration]
     failed = 0
     for test in tests:
         start = time.time()

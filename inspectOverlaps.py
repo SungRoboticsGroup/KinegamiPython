@@ -30,7 +30,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from KinematicTree import loadKinematicTree
-from tubeClearance import buildTreeClearance
+from tubeClearance import buildTreeClearance, checkedPairs
 from test_tubeClearance import referenceClearances
 
 CLOSEUP_RADII = 5      # close-up shows center-line samples within this many r of the closest points
@@ -94,18 +94,17 @@ def main():
     tree = loadKinematicTree(args.tree)
     with open(args.configs) as f:
         configurations = json.load(f)
-    clearance, _, candidates = buildTreeClearance(tree, configurations)
+    clearance, _, pairs = buildTreeClearance(tree, configurations)
     sampled = clearance.evaluate()
-    exact = referenceClearances(tree, configurations, candidates)
+    exact = referenceClearances(tree, configurations, pairs)
 
     found = []
     for c, configuration in enumerate(configurations):
         moved = copy.deepcopy(tree)
         moved.setConfiguration(list(configuration))
-        s = moved.buildCollisionMatrices()
+        candidates = checkedPairs(moved, pairs)
         for p in np.nonzero(sampled.clearance[c] < args.threshold * tree.r)[0]:
-            x, y, _, _, keep = candidates[p]
-            tx, ty = moved.collisionObjectTube(s, x), moved.collisionObjectTube(s, y)
+            _, _, tx, ty, keep = candidates[p]
             verdict = moved.collision(tx, ty, keepArc2=keep)
             found.append((c, p, moved, tx, ty, keep, verdict))
             print(f"config {c}  {clearance.pairLabels[p]}: sampled {sampled.clearance[c, p]:+.4f}, "

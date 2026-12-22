@@ -29,7 +29,7 @@ from scipy.optimize import minimize_scalar
 from KinematicTree import *
 from LinkCSC import LinkCSC
 from dubinsGradientDescent import fromPathTree, optimizeTreeLength
-from tubeClearance import buildTreeClearance, bodyTransforms
+from tubeClearance import buildTreeClearance, bodyTransforms, checkedPairs
 from test_dubinsGradientDescent import randomTree
 
 r = 1.0
@@ -148,16 +148,19 @@ def curveDistance(primsX, primsY):
     return best
 
 
-def referenceClearances(tree, configurations, candidates):
-    """(C, P) reference clearances (inf where an object has no length, as
+def referenceClearances(tree, configurations, pairs):
+    """(C, P) reference clearances of buildTreeClearance's pairs, with the
+    windows KinematicTree.collisionCandidates computes in each configuration
+    (inf where it leaves a pair out, or where an object has no length, as
     KinematicTree.collision skips those)."""
-    out = np.full((len(configurations), len(candidates)), np.inf)
+    out = np.full((len(configurations), len(pairs)), np.inf)
     for c, configuration in enumerate(configurations):
         moved = copy.deepcopy(tree)
         moved.setConfiguration(list(configuration))
-        s = moved.buildCollisionMatrices()
-        for p, (x, y, _, _, keep) in enumerate(candidates):
-            tx, ty = moved.collisionObjectTube(s, x), moved.collisionObjectTube(s, y)
+        for p, cand in enumerate(checkedPairs(moved, pairs)):
+            if cand is None:
+                continue
+            _, _, tx, ty, keep = cand
             if tx.length() < 1e-5 or ty.length() < 1e-5:
                 continue
             primsY = centerLine(ty)
@@ -197,10 +200,15 @@ def testGeometry():
     worst, count, negative = 0.0, 0, 0
     for label, tree in trees().items():
         configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
-        clearance, model, candidates = buildTreeClearance(tree, configs, spacing=SPACING)
+        clearance, model, pairs = buildTreeClearance(tree, configs, spacing=SPACING)
         result = clearance.evaluate()
-        reference = referenceClearances(tree, configs, candidates)
+        reference = referenceClearances(tree, configs, pairs)
         measured = np.isfinite(reference)
+        # the same pairs measured (the path window as KinematicTree applies it)
+        mismatch = np.argwhere(measured != np.isfinite(result.clearance))
+        assert not len(mismatch), (f"{label}: {len(mismatch)} pairs measured by only one side, e.g. config "
+                                   f"{mismatch[0][0]} {clearance.pairLabels[mismatch[0][1]]}: "
+                                   f"{result.clearance[tuple(mismatch[0])]} vs {reference[tuple(mismatch[0])]}")
         err = np.abs(result.clearance - reference)[measured]
         if err.size:
             c, p = np.argwhere(measured)[np.argmax(err)]
@@ -243,15 +251,16 @@ def testCollisionVerdicts():
     agree = roundOnly = 0
     for label, tree in trees().items():
         configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
-        clearance, model, candidates = buildTreeClearance(tree, configs, spacing=SPACING)
+        clearance, model, pairs = buildTreeClearance(tree, configs, spacing=SPACING)
         result = clearance.evaluate()
         contact = -tree.CONTACT_TOLERANCE * tree.r
         for c, configuration in enumerate(configs):
             moved = copy.deepcopy(tree)
             moved.setConfiguration(list(configuration))
-            s = moved.buildCollisionMatrices()
-            for p, (x, y, _, _, keep) in enumerate(candidates):
-                tx, ty = moved.collisionObjectTube(s, x), moved.collisionObjectTube(s, y)
+            for p, cand in enumerate(checkedPairs(moved, pairs)):
+                if cand is None:
+                    continue
+                _, _, tx, ty, keep = cand
                 kinegami = moved.collision(tx, ty, keepArc2=keep) is not None
                 mine = result.clearance[c, p] < contact
                 if kinegami:
@@ -272,19 +281,29 @@ def testOptimizedTree():
     gError = max(np.max(np.abs(G0[c][b] - G1[c][b])) for c in range(len(configs)) for b in G0[c])
     assert gError < 1e-6, f"body transforms changed by {gError:.2e} when the joints moved along their axes"
 
-    clearance, model, candidates = buildTreeClearance(tree, configs, spacing=SPACING)
+    # Built on the initial tree, evaluated at the optimum (links 241 -> 21 long,
+    # so the path windows have moved): every pair as KinematicTree checks the
+    # optimized tree, and as a TreeClearance built on the optimized tree.
+    clearance, model, pairs = buildTreeClearance(tree, configs, spacing=SPACING)
     assert len(run.result.q_final) == model.n_total
     result = clearance.evaluate(run.result.q_final)
-    # pairs without a window (the windows are frozen in the clearance, but recomputed by Kinegami)
-    noWindow = [p for p, cand in enumerate(candidates) if cand[4] is None]
-    reference = referenceClearances(optimized, configs, [candidates[p] for p in noWindow])
-    measured = np.isfinite(reference)        # links that shrank to nothing are not measured
-    err = np.abs(result.clearance[:, noWindow] - reference)[measured]
+    reference = referenceClearances(optimized, configs, pairs)
+    measured = np.isfinite(reference)        # pairs the window leaves out, links that shrank to nothing
+    assert np.array_equal(measured, np.isfinite(result.clearance)), "measured pairs differ"
+    err = np.abs(result.clearance - reference)[measured]
     # the split model's sections meet only to the final pass's tolerance (1e-5)
     assert err.max() < GEOMETRY_TOL + 1e-4, f"max error {err.max():.2e}"
+    fresh, _, freshPairs = buildTreeClearance(optimized, configs, spacing=SPACING)
+    assert freshPairs == pairs
+    freshResult = fresh.evaluate()
+    assert np.array_equal(np.isfinite(freshResult.clearance), measured)
+    freshErr = np.abs(result.clearance - freshResult.clearance)[measured].max()
+    assert freshErr < 2 * GEOMETRY_TOL + 1e-4, f"differs from a fresh build by {freshErr:.2e}"
+    windowed = sum(np.isfinite(lo).sum() for lo in clearance.windows(model)[:1])
     overlapping = (reference[measured] < 0).sum()
     return (f"body transforms unchanged to {gError:.1e}; {measured.sum()} clearances at the optimum "
-            f"({overlapping} overlapping) match to {err.max():.1e}")
+            f"({overlapping} overlapping, {windowed} windowed) match the reference to {err.max():.1e} "
+            f"and a fresh build to {freshErr:.1e}")
 
 
 def testCutoff():

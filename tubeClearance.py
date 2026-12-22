@@ -9,7 +9,8 @@ each object is treated as a tube with round ends (a capsule-like sweep of a
 ball along its center line), which is slightly conservative next to the flat
 ends that KinematicTree.collision models exactly.  The objects, the pairs
 checked and the windows cut out along the path are KinematicTree's own
-(collisionCandidates):
+(collisionCandidates; the windows are recomputed from the current link
+lengths at every evaluation, see buildTreeClearance):
 
     link into joint i     the edge into nodeName(i): its CSC section, sampled
     proximal half of i    straight, from its proximal frame P to its center N
@@ -33,11 +34,11 @@ when the TreeClearance is built from the spacing; for arcs, enough for an
 angle of pi, so their accuracy holds wherever q goes), and the clearance is the
 exact distance between the sampled polylines, from the closest pair of
 segments near the closest pair of samples.  The polyline is within
-spacing^2 / (8 r) of an arc of radius r.  The number of samples and the
-windows (cut at a fixed fraction of a path joint, or of a straight object) are
-frozen when the TreeClearance is built, so the clearance is a smooth function
-of q apart from where the closest segments change; rebuild it after large
-moves.
+spacing^2 / (8 r) of an arc of radius r.  The number of samples is frozen
+when the TreeClearance is built (straights are exact with any number); the
+windows follow q, each cut interpolated between samples.  The clearance is a
+smooth function of q apart from where the closest segments change and where
+a window's end is the closest point.
 
 Gradient.  With p and p' the closest points (interpolated between sample
 points), the clearance's gradient is n . (dp/dq - dp'/dq), n the unit vector
@@ -63,7 +64,7 @@ from spatialmath.base import trinv
 from dubins_gd.kinematics import forward_kinematics
 from dubins_gd.path_optimizer import TreeModel
 
-from KinematicTree import KinematicTree, isWaypoint, Revolute, Prismatic
+from KinematicTree import KinematicTree, JointHalf, isWaypoint, Revolute, Prismatic
 from dubinsGradientDescent import nodeName, toPathTree
 
 BASE_BODY = -1     # the body of the root's proximal side (moves in no configuration)
@@ -175,13 +176,13 @@ def nodeFrames(model: TreeModel, sectionFK: list, proximal: Optional[dict] = Non
 @dataclass
 class EdgeObject:
     """The center line of the edge into node `child`, sampled at a fixed
-    number of points per arc or straight joint.  window: (u_lo, u_hi) in the
-    edge's parameter u = (path joint index) + (fraction along it), or None."""
+    number of points per arc or straight joint (one entry per joint of the
+    edge's chain).  Its samples' parameter is u = (path joint index) +
+    (fraction along it)."""
     child: str
     radius: float
     body: int
     samplesPerJoint: list
-    window: Optional[tuple] = None
 
 
 @dataclass
@@ -190,11 +191,10 @@ class FrameObject:
     origins: vertices[k] = [(weight, node, 'P'|'N'|'D', body), ...] (each term
     moves with its own body: a prismatic joint's split point is the midpoint
     of ends in different bodies), densified to `samples` points by arc length.
-    window: (f_lo, f_hi) as fractions of its length, or None."""
+    Its samples' parameter is the fraction of its length."""
     vertices: list
     radius: float
     samples: int
-    window: Optional[tuple] = None
 
 
 @dataclass
@@ -235,9 +235,6 @@ def _edgeSamples(obj: EdgeObject, model: TreeModel, sectionFK: list) -> _EdgeBas
         if nSamples == 0:                              # a roll: no length
             continue
         fractions = np.linspace(0, 1, nSamples)
-        if obj.window is not None:                     # the window's cuts, exactly
-            cuts = [w - local for w in obj.window if 0 < w - local < 1]
-            fractions = np.union1d(fractions, cuts)
         F = fk.T_frames[K] @ joint.offset
         R, o = F[:3, :3], F[:3, 3]
         q = joint.q
@@ -304,8 +301,6 @@ def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
         return _Samples(vpts[:1], np.zeros(1), lambda idx: vjac[np.zeros(len(idx), dtype=int)])
     vfrac = np.concatenate([[0], np.cumsum(seg)]) / total
     fractions = np.linspace(0, 1, obj.samples)
-    if obj.window is not None:
-        fractions = np.union1d(fractions, [w for w in obj.window if 0 < w < 1])
     # linear interpolation of points (and derivatives) between the vertices
     # (the fractions are frozen: only the vertices depend on q)
     vi = np.clip(np.searchsorted(vfrac, fractions, side='right') - 1, 0, len(vpts) - 2)
@@ -321,26 +316,63 @@ def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
 
 
 class _Prepared:
-    """An object ready for pair queries in one configuration: its samples
-    inside its window, without repeated points (consecutive path joints share
-    their boundary point, and a zero-angle arc's samples coincide, so the
-    segments around the closest sample would have no length; the closest
-    point on a zero-length segment is its start anyway), their bounding box,
-    and a k-d tree of them built on first use."""
+    """An object ready for pair queries in one configuration: its samples,
+    or with a window (lo, hi) in the samples' parameter only the stretch
+    between, its ends interpolated between the neighbouring samples (so the
+    cut is exact up to the polyline), without repeated points (consecutive
+    path joints share their boundary point, and a zero-angle arc's samples
+    coincide, so the segments around the closest sample would have no length;
+    the closest point on a zero-length segment is its start anyway), their
+    bounding box, and a k-d tree of them built on first use.  Each point is
+    (1 - w) samples[i0] + w samples[i1], and so is its derivative."""
 
-    def __init__(self, samples: _Samples, window):
-        keep = np.ones(len(samples.points), dtype=bool)
-        if window is not None:
-            keep &= (samples.param >= window[0] - 1e-12) & (samples.param <= window[1] + 1e-12)
-        index = np.nonzero(keep)[0]
-        if len(index) > 1:
-            step = np.linalg.norm(np.diff(samples.points[index], axis=0), axis=1)
-            index = index[np.concatenate([[True], step > 1e-12])]
+    def __init__(self, samples: _Samples, window=None, windowGradient=None):
+        V = len(samples.points)
+        corrections = {}                                # point index -> extra dp/dq (3, n)
+        if window is None or V == 0:
+            i0 = np.arange(V)
+            i1, w = i0, np.zeros(V)
+        else:
+            lo, hi = window
+            param = samples.param
+
+            def at(u):                                 # (i0, i1, w, dp/du or None) at parameter u
+                if u <= param[0] or V == 1:
+                    return 0, 0, 0.0, None
+                if u >= param[-1]:
+                    return V - 1, V - 1, 0.0, None
+                j = int(np.clip(np.searchsorted(param, u, side='right') - 1, 0, V - 2))
+                span = param[j + 1] - param[j]
+                if span <= 0:
+                    return j, j, 0.0, None
+                return j, j + 1, (u - param[j]) / span, (samples.points[j + 1] - samples.points[j]) / span
+            inside = np.nonzero((param > lo) & (param < hi))[0]
+            (s0, s1, sw, sdu), (e0, e1, ew, edu) = at(lo), at(hi)
+            i0 = np.concatenate([[s0], inside, [e0]]).astype(int)
+            i1 = np.concatenate([[s1], inside, [e1]]).astype(int)
+            w = np.concatenate([[sw], np.zeros(len(inside)), [ew]])
+            if windowGradient is not None:
+                # the cut ends move with q as the window does: dp/dq += dp/du du/dq
+                dlo, dhi = windowGradient
+                if sdu is not None and np.any(dlo):
+                    corrections[0] = np.outer(sdu, dlo)
+                if edu is not None and np.any(dhi):
+                    corrections[len(i0) - 1] = np.outer(edu, dhi)
+        points = (1 - w)[:, None] * samples.points[i0] + w[:, None] * samples.points[i1]
+        if len(points) > 1:
+            step = np.linalg.norm(np.diff(points, axis=0), axis=1)
+            distinct = np.concatenate([[True], step > 1e-12])
+            if corrections:                             # a removed repeat's correction goes to the point it repeats
+                kept = np.cumsum(distinct) - 1
+                corrections = {int(kept[k]): v for k, v in corrections.items()}
+            i0, i1, w, points = i0[distinct], i1[distinct], w[distinct], points[distinct]
         self.samples = samples
-        self.index = index                              # into samples.points
-        self.points = samples.points[index]
-        self.lo = self.points.min(axis=0) if len(index) else np.full(3, np.inf)
-        self.hi = self.points.max(axis=0) if len(index) else np.full(3, -np.inf)
+        self.i0, self.i1, self.w = i0, i1, w            # into samples.points
+        self.corrections = corrections
+        self.points = points
+        self.length = float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum()) if len(points) > 1 else 0.0
+        self.lo = self.points.min(axis=0) if len(points) else np.full(3, np.inf)
+        self.hi = self.points.max(axis=0) if len(points) else np.full(3, -np.inf)
         self._tree = None
 
     @property
@@ -350,7 +382,14 @@ class _Prepared:
         return self._tree
 
     def jacAt(self, i: np.ndarray) -> np.ndarray:
-        return self.samples.jacAt(self.index[i])
+        i = np.asarray(i)
+        J = self.samples.jacAt(np.concatenate([self.i0[i], self.i1[i]]))
+        w = self.w[i][:, None, None]
+        out = (1 - w) * J[:len(i)] + w * J[len(i):]
+        for row, k in enumerate(i):
+            if int(k) in self.corrections:
+                out[row] += self.corrections[int(k)]
+        return out
 
 
 # ---------------------------------------------------------------------------
@@ -433,16 +472,32 @@ class TreeClearance:
     index pairs into objects (b is the one a window may cut); bodyTransforms:
     one dict body -> 4x4 per configuration; pairLabels: names for reports;
     proximal: node -> S_p for nodes whose proximal part the PathTree does not
-    hold (see nodeFrames)."""
+    hold (see nodeFrames).
+
+    windows: optional function of the model (at the state being evaluated)
+    returning (lo, hi, dlo, dhi): lo and hi (C, P), the stretch of each
+    pair's object b that counts in each configuration, in b's sample
+    parameter (-inf, inf: all of it; hi <= lo: the pair is not measured), and
+    their derivatives over the global q (C, P, n; may be None).  Evaluated
+    at every evaluate, so windows that depend on q (KinematicTree's path
+    window depends on the link lengths) follow it, and a clearance measured
+    at a window's end includes the end's motion.
+
+    Objects shorter than MIN_LENGTH (in a configuration) are not measured,
+    as KinematicTree.collision skips them."""
+
+    MIN_LENGTH = 1e-5
 
     def __init__(self, model: TreeModel, objects: list, pairs: list, bodyTransforms: list,
-                 pairLabels: Optional[list] = None, proximal: Optional[dict] = None):
+                 pairLabels: Optional[list] = None, proximal: Optional[dict] = None,
+                 windows=None):
         self.proximal = proximal or {}
         self.model = model
         self.objects = objects
         self.pairs = pairs
         self.bodyTransforms = bodyTransforms
         self.pairLabels = pairLabels or [f"{a}-{b}" for a, b in pairs]
+        self.windows = windows
 
     def evaluate(self, q: Optional[np.ndarray] = None, cutoff: Optional[float] = None,
                  neighbors: int = 2) -> ClearanceResult:
@@ -451,14 +506,18 @@ class TreeClearance:
         than this are not measured (left at inf): those whose bounding boxes
         are that far apart, or that have no samples that close (so a pair
         within about half a sample spacing of the cutoff may be left out).
-        An optimizer only needs the pairs near contact.
+        An optimizer only needs the pairs near contact.  Pairs whose window
+        leaves nothing are not measured either.
 
         In three phases: the closest samples of each pair (k-d trees, one
         query per pair); the closest points on the segments around them (one
         vectorized call for every pair in every configuration); and the
         derivatives of the points those lie between (an edge sample's in
         configuration c is G_c's rotation times its current one, so each is
-        computed once for all configurations, grouped by object)."""
+        computed once for all configurations, grouped by object).  A
+        windowed pair measures a view of its object b clipped to the window
+        (ends interpolated between samples); the window's own motion with q
+        is not part of the derivative."""
         model = self.model
         if q is not None:
             model.set_q(q)
@@ -484,52 +543,63 @@ class TreeClearance:
         radius = np.array([obj.radius for obj in self.objects])
         radii = radius[pairA] + radius[pairB]
         upper = np.full(P, np.inf) if cutoff is None else cutoff + radii
+        dLo = dHi = None
+        if self.windows is None:
+            winLo, winHi = np.full((C, P), -np.inf), np.full((C, P), np.inf)
+        else:
+            winLo, winHi, dLo, dHi = self.windows(model)
+        windowed = np.isfinite(winLo) | np.isfinite(winHi)
 
-        # Phase 1: prepare every object in every configuration, and find each
-        # pair's closest samples.
-        prepared = []                                   # [c][k]
-        found = []                                      # (c, p, i, j)
+        # Phase 1: prepare every object in every configuration (and a clipped
+        # view of b for each windowed pair), and find each pair's closest
+        # samples.  views: every prepared view, of every configuration.
+        views, viewC, viewK = [], [], []
+        found = []                                      # (c, p, view a, view b, i, j)
         for c, G in enumerate(self.bodyTransforms):
-            objs = []
+            full = []
             for k, obj in enumerate(self.objects):
                 samples = (_edgeInConfiguration(edgeBase[k], G[obj.body], n) if isinstance(obj, EdgeObject)
                            else _frameSamples(obj, origins, G, n))
-                objs.append(_Prepared(samples, obj.window))
-            prepared.append(objs)
-            candidates = np.arange(P)
+                full.append(len(views))
+                views.append(_Prepared(samples))
+                viewC.append(c)
+                viewK.append(k)
+            va = np.array(full)[pairA]
+            vb = np.array(full)[pairB]
+            length = np.array([views[v].length for v in full])
+            measured = ~(winHi[c] <= winLo[c]) & (length[pairA] >= self.MIN_LENGTH) & (length[pairB] >= self.MIN_LENGTH)
+            for p in np.nonzero(windowed[c] & measured)[0]:
+                vb[p] = len(views)
+                gradient_ = None if dLo is None else (dLo[c, p], dHi[c, p])
+                views.append(_Prepared(views[full[pairB[p]]].samples, (winLo[c, p], winHi[c, p]), gradient_))
+                viewC.append(c)
+                viewK.append(pairB[p])
+            candidates = np.nonzero(measured)[0]
             if cutoff is not None:                      # bounding boxes, for all pairs at once
-                lo = np.array([o.lo for o in objs])
-                hi = np.array([o.hi for o in objs])
-                gap = np.linalg.norm(np.maximum(0, np.maximum(lo[pairA] - hi[pairB], lo[pairB] - hi[pairA])), axis=1)
-                candidates = np.nonzero(gap <= upper)[0]
+                lo = np.array([views[v].lo for v in range(len(views))])
+                hi = np.array([views[v].hi for v in range(len(views))])
+                gap = np.linalg.norm(np.maximum(0, np.maximum(lo[va] - hi[vb], lo[vb] - hi[va])), axis=1)
+                candidates = candidates[gap[candidates] <= upper[candidates]]
             for p in candidates:
-                ij = closestSamples(objs[pairA[p]], objs[pairB[p]], upper[p])
+                ij = closestSamples(views[va[p]], views[vb[p]], upper[p])
                 if ij is not None:
-                    found.append((c, p, ij[0], ij[1]))
+                    found.append((c, p, va[p], vb[p], ij[0], ij[1]))
         if not found:
             return ClearanceResult(clearance, gradient, pointsA, pointsB)
-        fc, fp, fi, fj = (np.array(col) for col in zip(*found))
+        fc, fp, fva, fvb, fi, fj = (np.array(col) for col in zip(*found))
 
-        # Phase 2: every prepared object's points in one array, and the closest
-        # points on the segments around each pair's closest samples, at once.
-        start = np.zeros((C, K), dtype=int)
-        count = np.zeros((C, K), dtype=int)
-        chunks, total = [], 0
-        for c in range(C):
-            for k in range(K):
-                pts = prepared[c][k].points
-                start[c, k], count[c, k] = total, len(pts)
-                chunks.append(pts)
-                total += len(pts)
-        allPoints = np.concatenate(chunks)
-        a, b = pairA[fp], pairB[fp]
-        segA = _neighborSegments(fi, count[fc, a], neighbors)          # (F, 2*neighbors), local
-        segB = _neighborSegments(fj, count[fc, b], neighbors)
+        # Phase 2: every view's points in one array, and the closest points on
+        # the segments around each pair's closest samples, at once.
+        count = np.array([len(v.points) for v in views])
+        start = np.concatenate([[0], np.cumsum(count)[:-1]])
+        allPoints = np.concatenate([v.points for v in views])
+        segA = _neighborSegments(fi, count[fva], neighbors)            # (F, 2*neighbors), local
+        segB = _neighborSegments(fj, count[fvb], neighbors)
         m = segA.shape[1]
         sa = np.repeat(segA, m, axis=1)                                 # (F, m*m) combinations
         sb = np.tile(segB, (1, m))
-        ga = (start[fc, a][:, None] + sa).ravel()
-        gb = (start[fc, b][:, None] + sb).ravel()
+        ga = (start[fva][:, None] + sa).ravel()
+        gb = (start[fvb][:, None] + sb).ravel()
         s_, t_ = closestPointsOnSegments(allPoints[ga], allPoints[ga + 1], allPoints[gb], allPoints[gb + 1])
         pa = allPoints[ga] + s_[:, None] * (allPoints[ga + 1] - allPoints[ga])
         pb = allPoints[gb] + t_[:, None] * (allPoints[gb + 1] - allPoints[gb])
@@ -544,25 +614,35 @@ class TreeClearance:
         pointsA[fc, fp], pointsB[fc, fp] = pa, pb
 
         # Phase 3: derivatives of the segments' end points, grouped by object.
-        # Slots 0, 1: A's segment ends; 2, 3: B's.
-        reqObj = np.concatenate([a, a, b, b])
-        reqC = np.tile(fc, 4)
+        # Slots 0, 1: A's segment ends; 2, 3: B's.  Each view point is
+        # (1 - w) sample i0 + w sample i1.
+        reqV = np.concatenate([fva, fva, fvb, fvb])
         reqLocal = np.concatenate([ia, ia + 1, ib, ib + 1])
-        J = np.zeros((len(reqObj), 3, n))
-        for k in np.unique(reqObj):
-            mine = np.nonzero(reqObj == k)[0]
+        viewC, viewK = np.array(viewC), np.array(viewK)
+        reqK, reqC = viewK[reqV], viewC[reqV]
+        reqI0 = np.array([views[v].i0[i] for v, i in zip(reqV, reqLocal)])
+        reqI1 = np.array([views[v].i1[i] for v, i in zip(reqV, reqLocal)])
+        reqW = np.array([views[v].w[i] for v, i in zip(reqV, reqLocal)])[:, None, None]
+        J = np.zeros((len(reqV), 3, n))
+        for k in np.unique(reqK):
+            mine = np.nonzero(reqK == k)[0]
             if isinstance(self.objects[k], EdgeObject):
-                # sample indices (into the object's samples, the same in every
-                # configuration), computed once, then rotated per configuration
-                sample = np.array([prepared[c][k].index[i] for c, i in zip(reqC[mine], reqLocal[mine])])
-                uniq, inverse = np.unique(sample, return_inverse=True)
+                # sample indices (the same in every configuration), computed
+                # once, then rotated per configuration
+                uniq, inverse = np.unique(np.concatenate([reqI0[mine], reqI1[mine]]), return_inverse=True)
                 J0 = _edgeJacobian(edgeBase[k], uniq, n)[inverse]
-                R = np.array([prepared[c][k].samples.rotation for c in range(C)])[reqC[mine]]
+                J0 = (1 - reqW[mine]) * J0[:len(mine)] + reqW[mine] * J0[len(mine):]
+                R = np.array([views[v].samples.rotation for v in reqV[mine]])
                 J[mine] = np.einsum('mij,mjn->min', R, J0)
             else:
                 for c in np.unique(reqC[mine]):
                     rowsC = mine[reqC[mine] == c]
-                    J[rowsC] = prepared[c][k].jacAt(reqLocal[rowsC])
+                    samples = views[reqV[rowsC[0]]].samples      # the object's samples in configuration c
+                    Js = samples.jacAt(np.concatenate([reqI0[rowsC], reqI1[rowsC]]))
+                    J[rowsC] = (1 - reqW[rowsC]) * Js[:len(rowsC)] + reqW[rowsC] * Js[len(rowsC):]
+        for row, (v, i) in enumerate(zip(reqV, reqLocal)):       # moving window ends
+            if views[v].corrections and int(i) in views[v].corrections:
+                J[row] += views[v].corrections[int(i)]
         F = len(fp)
         dpa = (1 - s)[:, None, None] * J[:F] + s[:, None, None] * J[F:2 * F]
         dpb = (1 - t)[:, None, None] * J[2 * F:3 * F] + t[:, None, None] * J[3 * F:]
@@ -618,14 +698,47 @@ def _samplesForPathJoint(joint, length: float, spacing: float) -> int:
     return max(2, int(np.ceil(length / spacing)) + 1)
 
 
+def _jointPartLengths(tree: KinematicTree) -> tuple:
+    """Per node, the lengths along the path of its proximal and distal parts
+    (as KinematicTree.collisionObjectIntervals: the two halves of a joint
+    that splits into halves, otherwise 0 and its whole length).  They depend
+    on the configuration (a prismatic joint's state), not on the optimizer's
+    variables."""
+    n = len(tree.Joints)
+    prox, dist = np.zeros(n), np.zeros(n)
+    for i, joint in enumerate(tree.Joints):
+        if not isWaypoint(joint) and tree.splitsIntoHalves(joint):
+            prox[i] = JointHalf(joint, 'proximal').length()
+            dist[i] = JointHalf(joint, 'distal').length()
+        else:
+            p, d = np.asarray(joint.ProximalDubinsFrame().t), np.asarray(joint.DistalDubinsFrame().t)
+            center = np.asarray(joint.Pose.t)
+            dist[i] = np.linalg.norm(center - p) + np.linalg.norm(d - center)
+    return prox, dist
+
+
 def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = None,
                        spacing: Optional[float] = None, rootOnAxis: bool = True):
-    """The TreeClearance of a KinematicTree's collision pairs
-    (collisionCandidates, with its windows) in the given configurations
-    (default: the current one), over the TreeModel of toPathTree(tree).
-    spacing: sample spacing along the center lines (default r / 20).
-    Returns (clearance, model, candidates): candidates as collisionCandidates
-    gives them, one per pair, for comparing with KinematicTree.collision."""
+    """The TreeClearance of a KinematicTree's collision pairs in the given
+    configurations (default: the current one), over the TreeModel of
+    toPathTree(tree).  spacing: sample spacing along the center lines
+    (default r / 20).
+
+    Pairs: every pair of KinematicTree's collision structure
+    (buildCollisionMatrices: which pairs is a matter of structure only).  The
+    path window (collisionCandidates: parts less than PATH_WINDOW_RADII * r
+    apart along the path are cut back, or left out) depends on the link
+    lengths, so on q, and on the configuration (prismatic joints); it is
+    recomputed at every evaluation, in each configuration, exactly as
+    collisionCandidates computes it.  Which part of a pair is cut, and from
+    which end, is a matter of structure; each pair is (other, cut part).  A
+    pair enters the window where its two parts are pi r apart along the path,
+    and a center line of curvature <= 1/r has a chord of at least 2r there,
+    so the clearance does not jump as pairs come and go.
+
+    Returns (clearance, model, pairs): pairs[p] = (x, y), the indices into
+    the collision structure's objects of pair p (checkedPairs gives
+    KinematicTree's candidate for each in any configuration)."""
     r = tree.r
     spacing = r / 20 if spacing is None else spacing
     if configurations is None:
@@ -633,58 +746,166 @@ def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = Non
     pathTree = toPathTree(tree, rootOnAxis).resolve_targets()
     model = TreeModel(pathTree)
     structure = tree.buildCollisionMatrices()
-    candidates, structure = tree.collisionCandidates(None, structure)
+    nNodes = len(tree.Joints)
 
     def parentBody(i):
         return BASE_BODY if tree.Parents[i] == -1 else tree.Parents[i]
 
-    def edgeLengths(i):
-        joints = pathTree.edge(nodeName(i)).chain.joints
-        return [j.length_contribution() for j in joints]
-
-    objectIndex = {}
     objects = []
-
-    def objectFor(k, window):
-        kind, node, which = structure.objects[k]
-        key = (k, window)
-        if key in objectIndex:
-            return objectIndex[key]
+    for k, (kind, node, which) in enumerate(structure.objects):
         v = nodeName(node)
         if kind == 'link':
-            lengths = edgeLengths(node)
-            samples = [_samplesForPathJoint(j, L, spacing) for L, j in zip(lengths, pathTree.edge(v).chain.joints)]
-            u = None if window is None else (_edgeParameter(lengths, window[0]), _edgeParameter(lengths, window[1]))
-            obj = EdgeObject(v, tree.Links[node].r, parentBody(node), samples, u)
-            length = sum(lengths)
+            joints = pathTree.edge(v).chain.joints
+            samples = [_samplesForPathJoint(j, j.length_contribution(), spacing) for j in joints]
+            objects.append(EdgeObject(v, tree.Links[node].r, parentBody(node), samples))
+            continue
+        joint = tree.Joints[node]
+        mine, before = node, parentBody(node)
+        if kind == 'half' and isinstance(joint, Revolute):
+            split = [(1.0, v, 'N', before if which == 'proximal' else mine)]
         else:
-            joint = tree.Joints[node]
-            mine, before = node, parentBody(node)
-            if kind == 'half' and isinstance(joint, Revolute):
-                split = [(1.0, v, 'N', before if which == 'proximal' else mine)]
-            else:
-                split = [(0.5, v, 'P', before), (0.5, v, 'D', mine)]
-            if kind == 'half' and which == 'proximal':
-                vertices = [[(1.0, v, 'P', before)], split]
-            elif kind == 'half':
-                vertices = [split, [(1.0, v, 'D', mine)]]
-            else:                                       # a whole joint: P, N, D
-                vertices = [[(1.0, v, 'P', before)], [(1.0, v, 'N', before)], [(1.0, v, 'D', mine)]]
-            length = tree.collisionObjectTube(structure, k).length()
-            f = None if window is None or length <= 0 else (window[0] / length, window[1] / length)
-            obj = FrameObject(vertices, joint.r, max(2, int(np.ceil(length / spacing)) + 1), f)
-        objectIndex[key] = len(objects)
-        objects.append(obj)
-        return objectIndex[key]
+            split = [(0.5, v, 'P', before), (0.5, v, 'D', mine)]
+        if kind == 'half' and which == 'proximal':
+            vertices = [[(1.0, v, 'P', before)], split]
+        elif kind == 'half':
+            vertices = [split, [(1.0, v, 'D', mine)]]
+        else:                                       # a whole joint: P, N, D
+            vertices = [[(1.0, v, 'P', before)], [(1.0, v, 'N', before)], [(1.0, v, 'D', mine)]]
+        length = tree.collisionObjectTube(structure, k).length()
+        objects.append(FrameObject(vertices, joint.r, max(2, int(np.ceil(length / spacing)) + 1)))
 
-    pairs, labels = [], []
-    for x, y, tubeX, tubeY, keep in candidates:
-        pairs.append((objectFor(x, None), objectFor(y, keep)))
+    # Pairs, oriented (other, cut) as collisionCandidates orients a windowed
+    # pair; for pairs along one path, which part is cut and from which end.
+    pairs, labels, ordered = [], [], []             # ordered: (p, up, down, cutAtEnd)
+    for x, y in structure.pairs.T:
+        x, y = int(x), int(y)
+        up = down = None
+        if structure.before(x, y):
+            up, down = x, y
+        elif structure.before(y, x):
+            up, down = y, x
+        if up is not None:
+            cutAtEnd = structure.objects[up][0] == 'link' and structure.objects[down][0] != 'link'
+            x, y = (down, up) if cutAtEnd else (up, down)     # (other, cut)
+            # the links strictly between them along the path (their lengths
+            # make up the q-dependent part of the gap)
+            nu, nd = structure.objects[up][1], structure.objects[down][1]
+            downIsLink = structure.objects[down][0] == 'link'
+            between = [i for i in range(nNodes) if tree.Parents[i] != -1
+                       and (i == nd or i in structure.ancestors[nd]) and nu in structure.ancestors[i]
+                       and not (downIsLink and i == nd)]
+            ordered.append((len(pairs), up, down, cutAtEnd, between))
+        pairs.append((x, y))
         labels.append(f"{structure.label(x)} vs {structure.label(y)}")
+
+    # The window, from the current link lengths and each configuration's
+    # joint part lengths (collisionObjectIntervals, collisionCandidates).
+    order, stack = [], [0]
+    while stack:
+        i = stack.pop()
+        order.append(i)
+        stack.extend(tree.Children[i])
+    partProx, partDist = [], []
+    for configuration in configurations:
+        moved = copy.deepcopy(tree)
+        moved.setConfiguration(list(configuration))
+        p_, d_ = _jointPartLengths(moved)
+        partProx.append(p_)
+        partDist.append(d_)
+    edgeJointCount = {node: len(objects[k].samplesPerJoint) for k, (kind, node, _) in enumerate(structure.objects)
+                      if kind == 'link'}
+    for i in range(nNodes):                         # links of no collision object still have a length
+        if tree.Parents[i] != -1 and i not in edgeJointCount:
+            edgeJointCount[i] = len(pathTree.edge(nodeName(i)).chain.joints)
+    window = tree.PATH_WINDOW_RADII * r
+    P, C = len(pairs), len(configurations)
+
+    def windows(m: TreeModel):
+        n = m.n_total
+        jointLengths, jointGradients, linkLength = {}, {}, np.zeros(nNodes)
+        linkGradient = np.zeros((nNodes, n))
+        for i, count in edgeJointCount.items():
+            sec = m.sections[m.section_into[nodeName(i)]]
+            K = np.arange(sec.n_junction_start, sec.n_junction_start + count)
+            joints = [sec.chain.joints[k] for k in K]
+            jointLengths[i] = [j.length_contribution() for j in joints]
+            # d(length of each joint)/dq, as rows over the global q
+            G = np.zeros((count, n))
+            G[np.arange(count), sec.cols[K]] = [j.length_gradient_contribution() for j in joints]
+            jointGradients[i] = G
+            linkLength[i] = sum(jointLengths[i])
+            linkGradient[i] = G.sum(axis=0)
+        lo, hi = np.full((C, P), -np.inf), np.full((C, P), np.inf)
+        dlo, dhi = np.zeros((C, P, n)), np.zeros((C, P, n))
+
+        def edgeParameter(node, arc, dArc):
+            """u at arc length `arc` along the link into node, and du/dq (from
+            d(arc)/dq and the joints' lengths: u = j + (arc - S_j) / len_j)."""
+            lengths, G = jointLengths[node], jointGradients[node]
+            u = _edgeParameter(lengths, arc)
+            j = int(np.floor(u))
+            if j >= len(lengths) or lengths[j] <= 0:
+                return u, np.zeros(n)
+            f = u - j
+            dS = G[:j].sum(axis=0) + f * G[j]       # d(arc length at fixed u)/dq
+            return u, (dArc - dS) / lengths[j]
+
+        for c in range(C):
+            sProx, sSplit, sDist = np.zeros(nNodes), np.zeros(nNodes), np.zeros(nNodes)
+            for i in order:
+                parent = tree.Parents[i]
+                sProx[i] = 0.0 if parent == -1 else sDist[parent] + linkLength[i]
+                sSplit[i] = sProx[i] + partProx[c][i]
+                sDist[i] = sSplit[i] + partDist[c][i]
+
+            def interval(k):
+                kind, node, which = structure.objects[k]
+                if kind == 'link':
+                    return sDist[tree.Parents[node]], sProx[node]
+                if which == 'proximal':
+                    return sProx[node], sSplit[node]
+                if which == 'distal':
+                    return sSplit[node], sDist[node]
+                return sProx[node], sDist[node]
+            for p, up, down, cutAtEnd, between in ordered:
+                gap = interval(down)[0] - interval(up)[1]
+                cutLength = window - gap
+                if cutLength <= 0:
+                    continue
+                cut = pairs[p][1]
+                a, b = interval(cut)
+                L = b - a
+                keep = (0.0, L - cutLength) if cutAtEnd else (cutLength, L)
+                if keep[1] <= keep[0]:
+                    lo[c, p], hi[c, p] = 1.0, 0.0       # entirely in the window: not measured
+                    continue
+                kind, node, _ = structure.objects[cut]
+                dGap = linkGradient[between].sum(axis=0) if between else np.zeros(n)
+                dL = linkGradient[node] if kind == 'link' else np.zeros(n)
+                # d(keep)/dq: L - cutLength = L - window + gap, or cutLength = window - gap
+                dKeep = (np.zeros(n), dL + dGap) if cutAtEnd else (-dGap, dL)
+                if kind == 'link':
+                    (lo[c, p], dlo[c, p]), (hi[c, p], dhi[c, p]) = (edgeParameter(node, keep[0], dKeep[0]),
+                                                                    edgeParameter(node, keep[1], dKeep[1]))
+                else:                                   # a joint part: rigid, u = arc / L
+                    lo[c, p], hi[c, p] = keep[0] / L, keep[1] / L
+                    dlo[c, p], dhi[c, p] = dKeep[0] / L, dKeep[1] / L
+        return lo, hi, dlo, dhi
+
     # A PathTree's root has no incoming edge, so no proximal segments; its
     # proximal half needs them (a fixed transform from its node frame).
     root = tree.Joints[0]
     rootProximal = {nodeName(0): np.linalg.inv(root.ProximalDubinsFrame().A) @ root.DubinsFrame().A}
     clearance = TreeClearance(model, objects, pairs, bodyTransforms(tree, configurations), labels,
-                              rootProximal)
-    return clearance, model, candidates
+                              rootProximal, windows)
+    return clearance, model, pairs
+
+
+def checkedPairs(tree: KinematicTree, pairs: list) -> list:
+    """KinematicTree's own candidate for each pair (x, y) of buildTreeClearance
+    in the tree as it is (set its configuration first):
+    collisionCandidates' (x, y, tubeX, tubeY, keepArcY), or None where the
+    path window leaves the pair out."""
+    candidates, _ = tree.collisionCandidates(None, tree.buildCollisionMatrices())
+    byPair = {frozenset((x, y)): cand for cand in candidates for x, y in [cand[:2]]}
+    return [byPair.get(frozenset(pair)) for pair in pairs]
