@@ -8,7 +8,7 @@ with collision avoidance.
 ## Where the source is
 - Repository: https://github.com/SungRoboticsGroup/DubinsPathOptimization
 - **Here it is the git submodule `external/DubinsPathOptimization`**
-  (pinned at `64e9395`, the NewGD branch `inequality-constraints`, not yet
+  (pinned at `f90698d`, the NewGD branch `inequality-constraints`, not yet
   pushed or merged into NewGD's `main`), installed into `.venv` in editable mode as the
   package `dubins_gd` (`requirements.txt` has
   `-e ./external/DubinsPathOptimization`).  After `git pull` in the
@@ -211,10 +211,7 @@ close up with KinematicTree's verdict on it.  What was found:
   first, then avoid collisions from its result) gave seed1 20.53; before the
   fixes it failed when the length-only result overlapped deeply (tubes
   through each other, clearances -1.5 to -2 r: seed5 no feasible state in
-  502 s, seed8 diverged).  `compareCollisionAvoidance.py` runs the three
-  (length only, two-stage, direct) on six random trees with the checks, and
-  saves the trees; its full results with the fixes are still to be
-  recorded here.
+  10 min, seed8 diverged).  See "Comparison" below for the current results.
 - **Infeasible starts (fixed in NewGD):** Patience used to take the initial
   state as its best; from an overlapping start shorter than every feasible
   tree it restored that start (seed3 two-stage: node condition error 0.4).
@@ -250,32 +247,73 @@ close up with KinematicTree's verdict on it.  What was found:
   check fails (seed3 two-stage: theta1 0.0042 before a straight of 4.2, off
   by 0.018).  `fromPathTree` then rebuilds that link with `EPSILON = 1e-6`
   (`EXACT_LINK_EPSILON`), so it follows the optimized path exactly.
+- **Margin, giving up, safety net:** `optimizeTreeLength` with
+  `avoidCollisions` now defaults to `margin = 1e-3 r` (the optimizer accepts
+  -1e-4 on sampled center lines within 3e-4 r of the true ones, and
+  KinematicTree counts beyond -1e-4 r as a collision: with margin 0 seed8
+  direct ended at -1.1e-4 r, one collision; with the margin every result has
+  exact clearance >= +8e-4 r), stops a run that has no feasible state after
+  20 outer steps (NewGD's `FeasibleWithin`; a failed two-stage run took 10
+  min before), and runs `detectCollisions` on its result in every
+  configuration (`run.collisions`, with a warning).  A run that gives up
+  returns its start with the node conditions intact (NewGD's final pass no
+  longer trades them for the clearances it cannot fix).
+- **Search along the descent (`start='search'`):** the user's idea.
+  `searchCollisionFree` binary-searches (or, `search='linear'`, scans back
+  from the end of) a length-only run's recorded states for a collision-free
+  one, and the collision-avoiding run starts from it (NewGD's
+  `optimize_tree(q_initial=...)`).  It finds the boundary in 10-11
+  clearance evaluations; binary and linear agreed where compared.
 - **BLAS threads:** on this machine (22 threads) complete QR and SVD of
   ~60x100 matrices are 50-400x slower with multithreaded OpenBLAS; the
   projected step's QR then takes 12 ms instead of 0.7 ms.  The clearance
   and the plain optimizer are barely affected.  The scripts set
   `OPENBLAS_NUM_THREADS=1`.
 
+## Comparison (`compareCollisionAvoidance.py`, 2026-12-22)
+Six random trees, 4 configurations each (current + 3 random, seed 7); link
+lengths, all checked on the rebuilt KinematicTree (every converged
+collision-avoiding result: 0 collisions, exact clearance >= +8e-4 r, node
+conditions <= 1e-6):
+
+| tree | length only | two-stage | direct | search |
+|---|---|---|---|---|
+| seed0, 4 joints | 10.094 (1 collision) | **10.095**, 1 s | 10.095, 9 s | 10.095, 1 s |
+| seed1, 5 joints | 20.818 | **20.533**, 7 s | 20.848, 45 s | 20.848, 43 s |
+| seed3, 7 joints | 24.021 (16) | **28.909**, 111 s | 30.250, 61 s | 29.281, 67 s |
+| seed11, 6 joints | 17.630 (53) | **19.724**, 19 s | 20.888, 30 s | = direct |
+| seed5, 6 joints | 39.227 (9) | gave up, 57 s | **63.992**, 215 s | = direct |
+| seed8, 7 joints | 27.318 (67) | gave up, 10 s | 64.112, 224 s | **64.112**, 208 s |
+
+- Two-stage is best whenever it works, and now fails fast and safely.
+- The search falls back to direct where the random tree itself collides
+  (seed11, seed5: no collision-free state to search from); elsewhere the
+  length-only descent stops being collision-free early (states 31-62 of
+  ~450, lengths 134-365), so it gains little except time on seed0.
+- Fragility: seed5 direct gave 40.1 with margin 0 and 64.0 with margin
+  1e-3 r; the local minimum reached depends strongly on the path taken.
+
 ## Next steps
-1. **Safety net:** `optimizeTreeLength` runs `detectCollisions` in every
-   configuration on its result and reports it.
-2. **Flat end caps:** where a closest point is at a physical end (not a
-   window edge), use the end disc: disc to the other center line minus its
-   radius, or disc to disc; take max(round, disc-based) so it stays
-   conservative and has a gradient in deep overlaps.  Gradient by the
-   envelope theorem with the end frame's rotation.  Validate against dense
-   disc sampling and KinematicTree's verdicts (36 "round only"
-   disagreements now).
-3. **Binary search along the descent (user's idea):** run the whole descent
-   without collision checking, keeping its states (`result.q_history`); if
-   the result collides, binary-search the saved states for the most recent
-   (presumably shortest) collision-free one.  A more advanced version would
-   check every N outer steps.  Avoids separating deep overlaps, where
-   two-stage fails.  (Collisions need not be monotone along the descent:
-   binary search finds *a* boundary, not necessarily the last valid state.)
-   Could also seed a collision-avoiding run from the state found.
-4. Tests in KinegamiPython for `avoidCollisions`; record
-   `compareCollisionAvoidance.py`'s results with the fixes; compare with PSO.
+1. **Combined strategy:** try two-stage first and fall back to the search
+   (which falls back to direct) when it gives up; on the comparison that is
+   the best of every column.  Possibly the default for `avoidCollisions`.
+2. **Fragility:** understand seed5 (40.1 vs 64.0 for margins 0 and 1e-3 r),
+   e.g. several margins or perturbed starts, before comparing with PSO.
+3. **Compare with PSO** on the comparison trees, with the same checks
+   (PSO minimizes squared link lengths by default and also tries reversing
+   joint z axes, which gradient descent cannot).
+4. **Flat end caps:** first measure how many binding constraints at the
+   results are overlaps of round ends only; if few, skip.  Otherwise, where
+   a closest point is at a physical end (not a window edge), use the end
+   disc: disc to the other center line minus its radius, or disc to disc;
+   take max(round, disc-based) so it stays conservative and has a gradient
+   in deep overlaps; gradient by the envelope theorem with the end frame's
+   rotation; validate against dense disc sampling and KinematicTree's
+   verdicts (36 "round only" disagreements now).
+5. **Search every N outer steps** (the advanced version of the search):
+   check collisions periodically during the length-only descent and switch
+   to the collision-avoiding run at the last collision-free check, rather
+   than searching afterwards.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

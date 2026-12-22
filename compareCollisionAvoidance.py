@@ -1,9 +1,12 @@
 """
-Compare three ways of optimizing link length on random trees, each checked for validity:
+Compare ways of optimizing link length on random trees, each checked for validity:
 
     length only   optimizeTreeLength(tree): no collision checking
     two-stage     length only first, then optimizeTreeLength(result, avoidCollisions=True)
     direct        optimizeTreeLength(tree, avoidCollisions=True)
+    search        optimizeTreeLength(tree, avoidCollisions=True, start='search'): length only,
+                  then a binary search of its states for a collision-free one, and the
+                  collision-avoiding run from there
 
 Usage:
     python compareCollisionAvoidance.py [tree labels ...] [--configs N] [--seed S]
@@ -23,7 +26,7 @@ length-only stage), iterations, and checks on the tree rebuilt as a KinematicTre
 and why the run stopped.
 
 Writes to save/collisionAvoidance/compare/: <label>_configs.json and
-<label>_{lengthOnly,twoStage,direct}.tree, for
+<label>_{lengthOnly,twoStage,direct,search}.tree, for
     python viewConfigurations.py save/collisionAvoidance/compare/<label>_direct.tree \\
         --configs save/collisionAvoidance/compare/<label>_configs.json
 or inspectOverlaps.py with the same arguments.
@@ -101,6 +104,16 @@ def main():
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations)
         print('   direct        ', check(result, run, configurations, time.time() - start), flush=True)
         result.save(os.path.join(OUT, f"{label}_direct.tree"), saveDir=False)
+
+        start = time.time()
+        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+                                         start='search')
+        found = run.search
+        where = ("none collision-free" if found.index is None else
+                 f"state {found.index}/{found.states}, length {found.length:.2f}")
+        print('   search        ', check(result, run, configurations, time.time() - start),
+              f"[{where}, {found.evaluations} evaluations]", flush=True)
+        result.save(os.path.join(OUT, f"{label}_search.tree"), saveDir=False)
 
 
 if __name__ == '__main__':

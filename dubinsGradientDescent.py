@@ -49,6 +49,8 @@ Entry points:
 from __future__ import annotations
 
 import copy
+import warnings
+from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
@@ -59,6 +61,7 @@ from spatialmath.base import transl, trotx, trotz
 from dubins_gd import (ArcYSegment, DubinsChain, Free, Joint as GDJoint, OnAxis, PathTree,
                        Pinned, RxSegment, TxSegment, optimize_tree)
 from dubins_gd.path_optimizer import TreeRun
+from dubins_gd.stopping import DEFAULT_STOPPING, FeasibleWithin
 
 from KinematicTree import KinematicTree, isWaypoint
 from PathCSC import PathCSC
@@ -310,10 +313,91 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
     return inequality, clearance
 
 
+@dataclass
+class CollisionFreeSearch:
+    """What searchCollisionFree found along a length-only run's recorded
+    states: index (into result.q_history) and q of the collision-free state
+    chosen (None if the first recorded state already collides), its length,
+    the number of states and of clearance evaluations, and the length-only
+    run itself."""
+    index: Optional[int]
+    q: Optional[np.ndarray]
+    length: float
+    states: int
+    evaluations: int
+    lengthRun: TreeRun
+
+
+def searchCollisionFree(lengthRun: TreeRun, inequality, inequalityTol: float = 1e-4,
+                        search: str = 'binary') -> CollisionFreeSearch:
+    """Search a length-only run's recorded states (result.q_history, on the
+    model of the same tree) for a collision-free one: every clearance - margin
+    (inequality, as clearanceInequality gives it) >= -inequalityTol, and the
+    node conditions met to constraint_tol (1e-4) as recorded.  The run's
+    final state, if collision-free, is taken as it is.  search='binary': a
+    collision-free state followed by a colliding one (the first recorded
+    state must be collision-free); 'linear': the last collision-free state,
+    searching back from the end."""
+    if search not in ('binary', 'linear'):
+        raise ValueError(f"search must be 'binary' or 'linear', got {search!r}")
+    r = lengthRun.result
+    candidates = [k for k, e in enumerate(r.constraint_error_history) if e < 1e-4]
+    model = _QModel(len(r.q_final))
+    evaluations = 0
+
+    def collisionFree(k):
+        nonlocal evaluations
+        evaluations += 1
+        model.q = r.q_history[k]
+        g, _ = inequality(model)
+        return not np.any(g < -inequalityTol)
+
+    def found(k):
+        return CollisionFreeSearch(k, None if k is None else np.array(r.q_history[k]),
+                                   np.nan if k is None else r.path_length_history[k],
+                                   len(r.q_history), evaluations, lengthRun)
+    if not candidates:
+        return found(None)
+    if collisionFree(candidates[-1]):
+        return found(candidates[-1])
+    if search == 'linear':
+        for k in reversed(candidates[:-1]):
+            if collisionFree(k):
+                return found(k)
+        return found(None)
+    lo, hi = 0, len(candidates) - 1                 # candidates[hi] collides
+    if not collisionFree(candidates[lo]):
+        return found(None)
+    while hi - lo > 1:                              # candidates[lo] free, candidates[hi] colliding
+        mid = (lo + hi) // 2
+        if collisionFree(candidates[mid]):
+            lo = mid
+        else:
+            hi = mid
+    return found(candidates[lo])
+
+
+class _QModel:
+    """Stands in for the optimizer's TreeModel where clearanceInequality's
+    function only needs get_q (it evaluates on its own model)."""
+
+    def __init__(self, n):
+        self.q = np.zeros(n)
+        self.n_total = n
+
+    def get_q(self):
+        return self.q
+
+
+DEFAULT_MARGIN_RADII = 1e-3       # optimizeTreeLength's default clearance margin, in units of r
+DEFAULT_FEASIBLE_WITHIN = 20      # outer steps a collision-avoiding run may take to become feasible
+
+
 def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollisions: bool = False,
-                       configurations: Optional[list] = None, margin: float = 0.0,
+                       configurations: Optional[list] = None, margin: Optional[float] = None,
                        cutoff: Optional[float] = None, spacing: Optional[float] = None,
-                       ignoreInitialOverlaps: bool = False,
+                       ignoreInitialOverlaps: bool = False, checkCollisions: Optional[bool] = None,
+                       start: str = 'tree', search: str = 'binary',
                        **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
@@ -321,24 +405,84 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     optimize_tree's run (run.tree_after is the optimized PathTree,
     run.result.message says why it stopped).
 
-    avoidCollisions: also keep the tubes from overlapping (by more than
-    margin's opposite: clearance >= margin) in every configuration given
-    (default: the current one), as inequality constraints
-    (clearanceInequality; cutoff, spacing and ignoreInitialOverlaps go to
-    it).  The clearance treats tubes as round-ended, so it is slightly
-    conservative next to flat ends.  Without it, collisions are not checked.
+    avoidCollisions: also keep the tubes from overlapping (clearance >=
+    margin) in every configuration given (default: the current one), as
+    inequality constraints (clearanceInequality; cutoff, spacing and
+    ignoreInitialOverlaps go to it).  The clearance treats tubes as
+    round-ended, so it is slightly conservative next to flat ends.  Without
+    it, collisions are not checked.  With it:
+    - margin defaults to DEFAULT_MARGIN_RADII * r (1e-3 r): the optimizer
+      accepts clearances down to -inequality_tol (1e-4) on the sampled center
+      lines, which are within spacing^2 / (8 r) (3e-4 r) of the true ones, and
+      KinematicTree counts an overlap beyond CONTACT_TOLERANCE (1e-4 r) as a
+      collision (a run with margin 0 ended at -1.1e-4 r, one collision);
+    - stopping defaults to DEFAULT_STOPPING plus
+      FeasibleWithin(DEFAULT_FEASIBLE_WITHIN): a start that cannot be made
+      collision-free (tubes passing through each other) is given up after 20
+      outer steps instead of Patience's 200 (run.result.converged is False);
+    - max_inequality_violation defaults to r/2: a step that leaves two tubes
+      overlapping by more than half a radius is halved, so a step cannot
+      carry one tube through another.
+
+    start (with avoidCollisions): where the collision-avoiding run starts.
+    - 'tree' (default): from the tree as given.
+    - 'search': first optimize for length alone, keeping its recorded states;
+      if its result collides, search those states for a collision-free one
+      (search='binary': a binary search for a collision-free state followed
+      by a colliding one, about log2(states) clearance evaluations;
+      search='linear': back from the end, for the last collision-free state)
+      and run the collision-avoiding optimization from it (q_initial).  The
+      state found is usually far shorter than the tree, and collision-free,
+      so the run need not separate tubes that pass through each other (which
+      a run started from the length-only result cannot do).  Collisions need
+      not come and go only once along the descent, so a binary search finds
+      a boundary, not necessarily the last collision-free state.  If the
+      first recorded state already collides, the run starts from the tree.
+      run.search records what was found (see searchCollisionFree).
+
+    checkCollisions (default: avoidCollisions): run KinematicTree's own
+    detectCollisions on the result in every configuration (about 0.2-0.4 s
+    each); the counts are run.collisions (one per configuration), with a
+    warning if any is nonzero.
 
     The iteration budget max_iter_before_final_pass defaults to 50000, as in
     NewGD's sweeps (experiments.BASE_KWARGS), rather than optimize_tree's
-    500, which stops random 5-7 joint trees well before they converge.  With
-    avoidCollisions, max_inequality_violation defaults to r/2: a step that
-    leaves two tubes overlapping by more than half a radius is halved, so a
-    step cannot carry one tube through another."""
+    500, which stops random 5-7 joint trees well before they converge."""
     optimizeKwargs.setdefault('max_iter_before_final_pass', 50000)
+    if start not in ('tree', 'search'):
+        raise ValueError(f"start must be 'tree' or 'search', got {start!r}")
+    if configurations is None:
+        configurations = [[joint.state for joint in tree.Joints]]
+    pathTree = toPathTree(tree, rootOnAxis)
+    searchInfo = None
     if avoidCollisions:
-        inequality, _ = clearanceInequality(tree, configurations, margin, cutoff, spacing,
-                                            ignoreInitialOverlaps, rootOnAxis)
-        optimizeKwargs['inequality'] = inequality
-        optimizeKwargs.setdefault('max_inequality_violation', tree.r / 2)
-    run = optimize_tree(toPathTree(tree, rootOnAxis), **optimizeKwargs)
-    return fromPathTree(tree, run.tree_after), run
+        margin = DEFAULT_MARGIN_RADII * tree.r if margin is None else margin
+        inequality, clearance = clearanceInequality(tree, configurations, margin, cutoff, spacing,
+                                                    ignoreInitialOverlaps, rootOnAxis)
+        constrained = dict(optimizeKwargs)
+        constrained['inequality'] = inequality
+        constrained.setdefault('max_inequality_violation', tree.r / 2)
+        constrained.setdefault('stopping', DEFAULT_STOPPING + (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),))
+        if start == 'search':
+            lengthRun = optimize_tree(pathTree, **optimizeKwargs)
+            searchInfo = searchCollisionFree(lengthRun, inequality,
+                                             constrained.get('inequality_tol', 1e-4), search)
+            if searchInfo.index is not None:
+                constrained['q_initial'] = searchInfo.q
+        run = optimize_tree(pathTree, **constrained)
+    else:
+        run = optimize_tree(pathTree, **optimizeKwargs)
+    if searchInfo is not None:
+        run.search = searchInfo
+    result = fromPathTree(tree, run.tree_after)
+    if avoidCollisions if checkCollisions is None else checkCollisions:
+        run.collisions = []
+        for configuration in configurations:
+            moved = copy.deepcopy(result)
+            moved.setConfiguration(list(configuration))
+            run.collisions.append(moved.detectCollisions())
+        if any(run.collisions):
+            warnings.warn(f"optimizeTreeLength: the result collides in {sum(c > 0 for c in run.collisions)} of "
+                          f"{len(configurations)} configurations (collisions per configuration: {run.collisions}; "
+                          f"{run.result.message})", RuntimeWarning, stacklevel=2)
+    return result, run
