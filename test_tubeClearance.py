@@ -25,6 +25,7 @@ import time
 
 import numpy as np
 from scipy.optimize import minimize_scalar
+from scipy.spatial import cKDTree
 
 from KinematicTree import *
 from LinkCSC import LinkCSC
@@ -306,6 +307,33 @@ def testOptimizedTree():
             f"and a fresh build to {freshErr:.1e}")
 
 
+def testSamplePoints():
+    """TreeClearance.samplePoints lie on KinematicTree's center lines, in
+    every configuration: each object's points are within 1e-3 of its own
+    tube's center line sampled every 1e-3 (KinematicTree's interpolate).
+    (The objects are the collision structure's, in its order:
+    buildTreeClearance makes one per object.)"""
+    worst, count = 0.0, 0
+    for label in ["seed0_4joints", "seed1_5joints_shortened"]:
+        tree = trees()[label]
+        configs = randomConfigurations(tree, 2, seed=len(tree.Joints))
+        clearance, model, _ = buildTreeClearance(tree, configs, spacing=SPACING)
+        points = clearance.samplePoints(byObject=True)
+        for c, configuration in enumerate(configs):
+            moved = copy.deepcopy(tree)
+            moved.setConfiguration(list(configuration))
+            s = moved.buildCollisionMatrices()
+            for k in range(len(s.objects)):
+                tube = moved.collisionObjectTube(s, k)
+                if tube.length() <= 1e-6:
+                    continue
+                dense = tube.interpolate(density=1000)
+                err = cKDTree(dense).query(points[c][k])[0].max()
+                assert err < 1e-3, f"{label}, config {c}, {s.label(k)}: a sample point is {err:.2e} off its center line"
+                worst, count = max(worst, err), count + len(points[c][k])
+    return f"{count} sample points on their own center lines to {worst:.1e}"
+
+
 def testCutoff():
     """With a cutoff, every pair within it is measured exactly as without one
     (clearance and gradient), and every pair left out is beyond it."""
@@ -329,7 +357,7 @@ def testCutoff():
 
 
 if __name__ == '__main__':
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testCutoff]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testCutoff]
     failed = 0
     for test in tests:
         start = time.time()

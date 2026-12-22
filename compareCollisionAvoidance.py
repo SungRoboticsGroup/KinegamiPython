@@ -7,6 +7,9 @@ Compare ways of optimizing link length on random trees, each checked for validit
     search        optimizeTreeLength(tree, avoidCollisions=True, start='search'): length only,
                   then a binary search of its states for a collision-free one, and the
                   collision-avoiding run from there
+    periodic      the same with search='periodic': forward along the descent, checking
+                  whenever any point could have moved 2r since the last check, then a
+                  binary search back to it, for the first collision
 
 Usage:
     python compareCollisionAvoidance.py [tree labels ...] [--configs N] [--seed S]
@@ -26,7 +29,7 @@ length-only stage), iterations, and checks on the tree rebuilt as a KinematicTre
 and why the run stopped.
 
 Writes to save/collisionAvoidance/compare/: <label>_configs.json and
-<label>_{lengthOnly,twoStage,direct,search}.tree, for
+<label>_{lengthOnly,twoStage,direct,search,periodic}.tree, for
     python viewConfigurations.py save/collisionAvoidance/compare/<label>_direct.tree \\
         --configs save/collisionAvoidance/compare/<label>_configs.json
 or inspectOverlaps.py with the same arguments.
@@ -114,6 +117,17 @@ def main():
         print('   search        ', check(result, run, configurations, time.time() - start),
               f"[{where}, {found.evaluations} evaluations]", flush=True)
         result.save(os.path.join(OUT, f"{label}_search.tree"), saveDir=False)
+
+        start = time.time()
+        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+                                         start='search', search='periodic')
+        found = run.search
+        where = ("none collision-free" if found.index is None else
+                 f"state {found.index}/{found.states}, length {found.length:.2f}")
+        print('   periodic      ', check(result, run, configurations, time.time() - start),
+              f"[{where}, {found.evaluations} evaluations, {len(found.checked)} checks, "
+              f"{found.unguardedSteps} unguarded steps]", flush=True)
+        result.save(os.path.join(OUT, f"{label}_periodic.tree"), saveDir=False)
 
 
 if __name__ == '__main__':

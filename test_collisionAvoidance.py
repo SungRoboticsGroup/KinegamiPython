@@ -106,6 +106,48 @@ def testSearchFindsBoundary():
             f"linear {linear.index} ({linear.evaluations})")
 
 
+def testPeriodicSearch():
+    """search='periodic' with the measured 2r schedule, on a descent whose
+    first state (the tree as given) collides and whose collisions clear up
+    and come back: it passes over the colliding start, finds a
+    collision-free state followed by a colliding one, and between its
+    checks no point moved 2r or more (except across single steps that do so
+    on their own, which are counted)."""
+    tree = randomTree(5, 6, 0.3)
+    configurations = randomConfigurations(tree, 3, seed=7)
+    inequality, clearance = clearanceInequality(tree, configurations, DEFAULT_MARGIN_RADII * tree.r)
+    lengthRun = optimize_tree(toPathTree(tree), max_iter_before_final_pass=50000)
+    r = lengthRun.result
+    periodic = searchCollisionFree(lengthRun, inequality, search='periodic', clearance=clearance)
+    binary = searchCollisionFree(lengthRun, inequality, search='binary')
+
+    class Q:
+        n_total = len(r.q_final)
+
+        def __init__(self, k):
+            self.k = k
+
+        def get_q(self):
+            return r.q_history[self.k]
+
+    def free(k):
+        return not np.any(inequality(Q(k))[0] < -1e-4)
+    assert not free(0) and binary.index is None, "the tree as given no longer collides; pick another"
+    k = periodic.index
+    assert k is not None and free(k)
+    later = [j for j in range(k + 1, len(r.q_history)) if r.constraint_error_history[j] < 1e-4]
+    assert later and not free(later[0])
+    # the schedule: between consecutive checks, motion (summed per step) below 2r
+    checks = periodic.checked
+    for a, b in zip(checks[:-1], checks[1:]):
+        steps = [np.linalg.norm(clearance.samplePoints(r.q_history[j + 1]) - clearance.samplePoints(r.q_history[j]),
+                                axis=1).max() for j in range(a, b)]
+        assert sum(steps) <= 2 * tree.r or len(steps) == 1 or max(steps) > 2 * tree.r, (a, b, sum(steps))
+    assert periodic.evaluations < 40
+    return (f"{periodic.states} states, start collides; state {k} found with {periodic.evaluations} "
+            f"evaluations ({len(checks)} checks, {periodic.unguardedSteps} unguarded steps); binary: none")
+
+
 def testSearchStart():
     """start='search': collision-free, and the run started from the state the
     search found."""
@@ -148,7 +190,8 @@ def testUnrepairableStartGivesUp():
 
 
 if __name__ == '__main__':
-    tests = [testDirect, testTwoStage, testSearchFindsBoundary, testSearchStart, testUnrepairableStartGivesUp]
+    tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testSearchStart,
+             testUnrepairableStartGivesUp]
     failed = 0
     for test in tests:
         start = time.time()

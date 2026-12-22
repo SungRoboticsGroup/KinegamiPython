@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import copy
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -318,32 +318,57 @@ class CollisionFreeSearch:
     """What searchCollisionFree found along a length-only run's recorded
     states: index (into result.q_history) and q of the collision-free state
     chosen (None if the first recorded state already collides), its length,
-    the number of states and of clearance evaluations, and the length-only
-    run itself."""
+    the number of states and of clearance evaluations, the length-only run
+    itself, and for search='periodic' the states checked on the schedule
+    (before the final binary search) and how many single steps could move a
+    point farther than `travel` on their own (no schedule can guard those)."""
     index: Optional[int]
     q: Optional[np.ndarray]
     length: float
     states: int
     evaluations: int
     lengthRun: TreeRun
+    checked: list = field(default_factory=list)
+    unguardedSteps: int = 0
 
 
 def searchCollisionFree(lengthRun: TreeRun, inequality, inequalityTol: float = 1e-4,
-                        search: str = 'binary') -> CollisionFreeSearch:
+                        search: str = 'binary', clearance=None, checkEvery='auto',
+                        travel: Optional[float] = None) -> CollisionFreeSearch:
     """Search a length-only run's recorded states (result.q_history, on the
     model of the same tree) for a collision-free one: every clearance - margin
     (inequality, as clearanceInequality gives it) >= -inequalityTol, and the
-    node conditions met to constraint_tol (1e-4) as recorded.  The run's
-    final state, if collision-free, is taken as it is.  search='binary': a
-    collision-free state followed by a colliding one (the first recorded
-    state must be collision-free); 'linear': the last collision-free state,
-    searching back from the end."""
-    if search not in ('binary', 'linear'):
-        raise ValueError(f"search must be 'binary' or 'linear', got {search!r}")
+    node conditions met to constraint_tol (1e-4) as recorded.
+
+    search='binary': if the final state collides, a collision-free state
+    followed by a colliding one, anywhere (the first recorded state must be
+    collision-free).  'linear': the last collision-free state, searching
+    back from the end.  'periodic': forward along the descent, checking only
+    some states, then a binary search between the last collision-free check
+    and the first colliding one, for the first collision of the descent
+    (if the first state collides, from the first collision-free check on).
+    checkEvery=N checks every N-th state; checkEvery='auto' checks before
+    any point of the tree could have moved more than `travel` (default 2r;
+    it needs clearance, the TreeClearance the inequality evaluates) since the
+    last check: two tubes of radius r must move 4r relative to each other to
+    pass through each other from collision-free to collision-free, so with
+    every point moving less than 2r between checks, no tube passes through
+    another unseen.  The motion is measured: the largest motion of any
+    sample point, in any configuration, between consecutive states
+    (TreeClearance.samplePoints, 4-15 ms a state), summed since the last
+    check.  (A bound from the change in q alone, |dq| for sliding variables
+    and |dq| times the tree's extent for turning ones, was 33-98 times the
+    measured motion.)  A single step that moves a point farther than
+    `travel` cannot be guarded; they are counted (unguardedSteps)."""
+    if search not in ('binary', 'linear', 'periodic'):
+        raise ValueError(f"search must be 'binary', 'linear' or 'periodic', got {search!r}")
+    if search == 'periodic' and checkEvery == 'auto' and clearance is None:
+        raise ValueError("search='periodic' with checkEvery='auto' needs the TreeClearance (clearance=)")
     r = lengthRun.result
     candidates = [k for k, e in enumerate(r.constraint_error_history) if e < 1e-4]
     model = _QModel(len(r.q_final))
     evaluations = 0
+    checked, unguarded = [], 0
 
     def collisionFree(k):
         nonlocal evaluations
@@ -355,9 +380,64 @@ def searchCollisionFree(lengthRun: TreeRun, inequality, inequalityTol: float = 1
     def found(k):
         return CollisionFreeSearch(k, None if k is None else np.array(r.q_history[k]),
                                    np.nan if k is None else r.path_length_history[k],
-                                   len(r.q_history), evaluations, lengthRun)
+                                   len(r.q_history), evaluations, lengthRun, checked, unguarded)
+
+    def bisect(lo, hi):                             # candidates[lo] free, candidates[hi] colliding
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if collisionFree(candidates[mid]):
+                lo = mid
+            else:
+                hi = mid
+        return found(candidates[lo])
+
     if not candidates:
         return found(None)
+    if search == 'periodic':
+        # A start that collides (the tree as given) is passed over: the
+        # schedule continues until a check is collision-free, and the search
+        # goes on from there (collisions can clear up along the descent).
+        checked.append(candidates[0])
+        seeking = not collisionFree(candidates[0])
+        auto = checkEvery == 'auto'
+        if auto:
+            radius = max(obj.radius for obj in clearance.objects)
+            limit = 2 * radius if travel is None else travel
+            points = clearance.samplePoints(r.q_history[candidates[0]])
+        last, moved = 0, 0.0
+        i = 1
+        while i < len(candidates):
+            if auto:
+                nextPoints = clearance.samplePoints(r.q_history[candidates[i]])
+                step = float(np.linalg.norm(nextPoints - points, axis=1).max())
+                points = nextPoints
+                if step > limit:
+                    unguarded += 1
+                if moved + step > limit and i - 1 > last:
+                    c = i - 1                       # check before the motion passes the limit
+                elif i == len(candidates) - 1:
+                    c = i                           # and at the end
+                else:
+                    moved += step
+                    i += 1
+                    continue
+            else:
+                c = min(last + checkEvery, len(candidates) - 1)
+            checked.append(candidates[c])
+            free = collisionFree(candidates[c])
+            if not free and not seeking:
+                return bisect(last, c)
+            if free and c == len(candidates) - 1:
+                return found(candidates[c])
+            if c == len(candidates) - 1:
+                return found(None)                  # never collision-free
+            seeking = seeking and not free
+            # motion since the check at c: the step from c to c + 1 if the
+            # check came before it (c = i - 1), none otherwise
+            moved = step if auto and c == i - 1 else 0.0
+            last = c
+            i = c + 1 if not auto or c == i else i + 1
+        return found(None if seeking else candidates[last])
     if collisionFree(candidates[-1]):
         return found(candidates[-1])
     if search == 'linear':
@@ -365,16 +445,9 @@ def searchCollisionFree(lengthRun: TreeRun, inequality, inequalityTol: float = 1
             if collisionFree(k):
                 return found(k)
         return found(None)
-    lo, hi = 0, len(candidates) - 1                 # candidates[hi] collides
-    if not collisionFree(candidates[lo]):
+    if not collisionFree(candidates[0]):
         return found(None)
-    while hi - lo > 1:                              # candidates[lo] free, candidates[hi] colliding
-        mid = (lo + hi) // 2
-        if collisionFree(candidates[mid]):
-            lo = mid
-        else:
-            hi = mid
-    return found(candidates[lo])
+    return bisect(0, len(candidates) - 1)
 
 
 class _QModel:
@@ -397,7 +470,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                        configurations: Optional[list] = None, margin: Optional[float] = None,
                        cutoff: Optional[float] = None, spacing: Optional[float] = None,
                        ignoreInitialOverlaps: bool = False, checkCollisions: Optional[bool] = None,
-                       start: str = 'tree', search: str = 'binary',
+                       start: str = 'tree', search: str = 'binary', checkEvery='auto',
                        **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
@@ -430,8 +503,12 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
       if its result collides, search those states for a collision-free one
       (search='binary': a binary search for a collision-free state followed
       by a colliding one, about log2(states) clearance evaluations;
-      search='linear': back from the end, for the last collision-free state)
-      and run the collision-avoiding optimization from it (q_initial).  The
+      search='linear': back from the end, for the last collision-free state;
+      search='periodic': forward, checking every checkEvery-th state, or with
+      checkEvery='auto' before any point could have moved 2r since the last
+      check, then a binary search back to the last check, for the first
+      collision; see searchCollisionFree) and run the collision-avoiding
+      optimization from it (q_initial).  The
       state found is usually far shorter than the tree, and collision-free,
       so the run need not separate tubes that pass through each other (which
       a run started from the length-only result cannot do).  Collisions need
@@ -466,7 +543,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
         if start == 'search':
             lengthRun = optimize_tree(pathTree, **optimizeKwargs)
             searchInfo = searchCollisionFree(lengthRun, inequality,
-                                             constrained.get('inequality_tol', 1e-4), search)
+                                             constrained.get('inequality_tol', 1e-4), search,
+                                             clearance, checkEvery)
             if searchInfo.index is not None:
                 constrained['q_initial'] = searchInfo.q
         run = optimize_tree(pathTree, **constrained)

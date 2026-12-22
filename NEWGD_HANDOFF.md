@@ -264,6 +264,25 @@ close up with KinematicTree's verdict on it.  What was found:
   one, and the collision-avoiding run starts from it (NewGD's
   `optimize_tree(q_initial=...)`).  It finds the boundary in 10-11
   clearance evaluations; binary and linear agreed where compared.
+- **Periodic search (`search='periodic'`):** the user's refinement: go
+  forward along the descent checking only some states, and at the first
+  colliding check binary-search back to the previous (collision-free)
+  check, for the *first* collision.  `checkEvery=N`, or `'auto'`: check
+  before any point could have moved 2r since the last check (two tubes of
+  radius r must move 4r relative to each other to pass through each other
+  from collision-free to collision-free, so no pass-through goes unseen).
+  The motion is measured (`TreeClearance.samplePoints`, 4-15 ms a state:
+  the largest motion of any sample point, any configuration, summed per
+  step); a bound from the change in q alone (|dq| for sliding variables,
+  |dq| times the tree's extent for turning ones) was 33-98 times the
+  measured motion and checked almost every state.  Measured: 4-18
+  evaluations (0.3-3 s) on the six trees, the same states as the binary
+  search, 0-4 single steps per descent moving a point more than 2r on
+  their own (counted, `unguardedSteps`; no schedule can guard those).  A
+  colliding start (the random tree itself) is passed over: the schedule
+  continues to the first collision-free check.  On seed5 that finds state
+  59 (collision-free between a colliding start and later collisions),
+  which only the linear scan found before (540 evaluations, 37 s).
 - **BLAS threads:** on this machine (22 threads) complete QR and SVD of
   ~60x100 matrices are 50-400x slower with multithreaded OpenBLAS; the
   projected step's QR then takes 12 ms instead of 0.7 ms.  The clearance
@@ -310,10 +329,9 @@ conditions <= 1e-6):
    in deep overlaps; gradient by the envelope theorem with the end frame's
    rotation; validate against dense disc sampling and KinematicTree's
    verdicts (36 "round only" disagreements now).
-5. **Search every N outer steps** (the advanced version of the search):
-   check collisions periodically during the length-only descent and switch
-   to the collision-avoiding run at the last collision-free check, rather
-   than searching afterwards.
+5. The periodic search checks the recorded descent afterwards; checking
+   during the length-only run (stopping it at the first collision) would
+   save the rest of that run (3-7 s on 4-7 joints), if it ever matters.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

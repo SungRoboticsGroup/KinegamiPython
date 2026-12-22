@@ -499,6 +499,41 @@ class TreeClearance:
         self.pairLabels = pairLabels or [f"{a}-{b}" for a, b in pairs]
         self.windows = windows
 
+    def samplePoints(self, q: Optional[np.ndarray] = None, byObject: bool = False):
+        """Every sample point of every object, in every configuration, at q
+        (default: the model's current state): (C * V, 3), in the same order
+        at any q (sample counts are fixed), so the motion of each point
+        between two states is the difference.  byObject: instead, a list
+        per configuration of each object's points."""
+        model = self.model
+        if q is not None:
+            model.set_q(q)
+        n = model.n_total
+        sectionFK = [forward_kinematics(sec.chain) for sec in model.sections]
+        frames = nodeFrames(model, sectionFK, self.proximal)
+        origins = {}
+        for obj in self.objects:
+            if isinstance(obj, FrameObject):
+                for terms in obj.vertices:
+                    for _, node, which, _ in terms:
+                        if (node, which) not in origins:
+                            world, Jw = frames[node][which].pointsAndJacobian(np.zeros(3), n)
+                            origins[(node, which)] = (world[0], Jw[0])
+        perConfiguration = []
+        for G in self.bodyTransforms:
+            objs = []
+            for k, obj in enumerate(self.objects):
+                if isinstance(obj, EdgeObject):
+                    base = _edgeSamples(obj, model, sectionFK)
+                    g = G[obj.body]
+                    objs.append(base.points @ g[:3, :3].T + g[:3, 3])
+                else:
+                    objs.append(_frameSamples(obj, origins, G, n).points)
+            perConfiguration.append(objs)
+        if byObject:
+            return perConfiguration
+        return np.concatenate([p for objs in perConfiguration for p in objs])
+
     def evaluate(self, q: Optional[np.ndarray] = None, cutoff: Optional[float] = None,
                  neighbors: int = 2) -> ClearanceResult:
         """The clearances at q (default: the model's current state; given q is
