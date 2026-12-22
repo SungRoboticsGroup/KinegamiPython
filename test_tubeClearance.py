@@ -287,8 +287,30 @@ def testOptimizedTree():
             f"({overlapping} overlapping) match to {err.max():.1e}")
 
 
+def testCutoff():
+    """With a cutoff, every pair within it is measured exactly as without one
+    (clearance and gradient), and every pair left out is beyond it."""
+    measured = total = 0
+    for label, tree in trees().items():
+        configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
+        clearance, model, _ = buildTreeClearance(tree, configs, spacing=SPACING)
+        exact = clearance.evaluate()
+        for cutoff in (0.0, 1.0 * r, 3.0 * r):
+            cut = clearance.evaluate(cutoff=cutoff)
+            # within the cutoff (less half a sample spacing, see TreeClearance.evaluate): all measured
+            within = exact.clearance < cutoff - SPACING / 2
+            assert np.all(np.isfinite(cut.clearance[within])), f"{label}: a pair within {cutoff} was left out"
+            kept = np.isfinite(cut.clearance)
+            assert np.array_equal(cut.clearance[kept], exact.clearance[kept])
+            assert np.array_equal(cut.gradient[kept], exact.gradient[kept])
+            assert np.all(exact.clearance[~kept] > cutoff - SPACING / 2), f"{label}: left out a pair within {cutoff}"
+            measured += kept.sum()
+            total += np.isfinite(exact.clearance).sum()
+    return f"{measured} of {total} pair clearances measured over cutoffs 0, r, 3r; all identical to exact"
+
+
 if __name__ == '__main__':
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testCutoff]
     failed = 0
     for test in tests:
         start = time.time()

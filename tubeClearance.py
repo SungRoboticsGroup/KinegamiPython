@@ -57,6 +57,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
+from scipy.spatial import cKDTree
 from spatialmath.base import trinv
 
 from dubins_gd.kinematics import forward_kinematics
@@ -72,20 +73,38 @@ BASE_BODY = -1     # the body of the root's proximal side (moves in no configura
 # Kinematics of points on dubins_gd chains
 # ---------------------------------------------------------------------------
 
+def _jointStatics(chain):
+    """A chain's fixed per-joint data, cached on it: offsets (n, 4, 4), unit
+    twists (n, 6) and which joints are revolute."""
+    cache = chain.__dict__.get('_pointJacobianStatics')
+    if cache is None or cache[0] != chain.n:
+        cache = (chain.n, np.array([j.offset for j in chain.joints]),
+                 np.array([j.twist for j in chain.joints]),
+                 np.array([j.joint_type.startswith('revolute') for j in chain.joints]))
+        chain.__dict__['_pointJacobianStatics'] = cache
+    return cache[1:]
+
+
 def spatialPointJacobian(chain, fk, nJoints: int, points: np.ndarray) -> np.ndarray:
     """dp/dq (shape (P, 3, nJoints)) of world points rigidly attached after the
-    first nJoints joints of chain (fk its forward kinematics)."""
+    first nJoints joints of chain (fk its forward kinematics): for a revolute
+    joint, its axis x (p - a point on the axis); for a prismatic one, its
+    direction.  Each joint's axis is in its pre-joint frame (the frame before
+    it times its offset)."""
     points = np.atleast_2d(points)
-    J = np.zeros((len(points), 3, nJoints))
-    for j in range(nJoints):
-        joint = chain.joints[j]
-        F = fk.T_frames[j] @ joint.offset             # the pre-joint frame
-        twist = joint.twist
-        if joint.joint_type.startswith('revolute'):
-            J[:, :, j] = np.cross(F[:3, :3] @ twist[3:], points - F[:3, 3])
-        else:
-            J[:, :, j] = F[:3, :3] @ twist[:3]
-    return J
+    if nJoints == 0:
+        return np.zeros((len(points), 3, 0))
+    offsets, twists, revolute = _jointStatics(chain)
+    F = fk.T_frames[:nJoints] @ offsets[:nJoints]                        # (K, 4, 4)
+    R, origin = F[:, :3, :3], F[:, :3, 3]
+    w = np.einsum('kij,kj->ki', R, twists[:nJoints, 3:])                  # revolute axes
+    v = np.einsum('kij,kj->ki', R, twists[:nJoints, :3])                  # prismatic directions
+    d = points[:, None, :] - origin[None, :, :]                           # (P, K, 3)
+    cross = np.stack([w[None, :, 1] * d[..., 2] - w[None, :, 2] * d[..., 1],
+                      w[None, :, 2] * d[..., 0] - w[None, :, 0] * d[..., 2],
+                      w[None, :, 0] * d[..., 1] - w[None, :, 1] * d[..., 0]], axis=-1)
+    J = np.where(revolute[None, :nJoints, None], cross, v[None, :, :])   # (P, K, 3)
+    return J.transpose(0, 2, 1)
 
 
 @dataclass
@@ -179,19 +198,35 @@ class FrameObject:
 
 
 @dataclass
-class _Dense:
-    """An object's center line in one configuration: points (V, 3), their dp/dq
-    (V, 3, n), and a parameter (u for edges, fraction for frame objects)."""
+class _Samples:
+    """An object's center line in one configuration: points (V, 3), a parameter
+    per point (u for edges, fraction for frame objects), and jacAt(indices),
+    the dp/dq (len, 3, n) of those points, computed only when asked: only the
+    few points around each pair's closest samples need it."""
     points: np.ndarray
-    jac: np.ndarray
     param: np.ndarray
+    jacAt: object
 
 
-def _edgeSamples(obj: EdgeObject, model: TreeModel, sectionFK: list) -> _Dense:
+@dataclass
+class _EdgeBase:
+    """An edge's samples in the current configuration, with what each point's
+    derivative needs: the index K of its path joint in the section's chain
+    (the joints before it move it rigidly) and its derivative along that
+    joint (own: the point's fraction times the joint's motion)."""
+    points: np.ndarray
+    param: np.ndarray
+    K: np.ndarray
+    own: np.ndarray
+    chain: object
+    fk: object
+    cols: np.ndarray
+
+
+def _edgeSamples(obj: EdgeObject, model: TreeModel, sectionFK: list) -> _EdgeBase:
     k = model.section_into[obj.child]
     sec, fk = model.sections[k], sectionFK[k]
-    n = model.n_total
-    pts, jacs, params = [], [], []
+    pts, params, Ks, owns = [], [], [], []
     for local, nSamples in enumerate(obj.samplesPerJoint):
         K = sec.n_junction_start + local               # index in the section's chain
         joint = sec.chain.joints[K]
@@ -216,18 +251,37 @@ def _edgeSamples(obj: EdgeObject, model: TreeModel, sectionFK: list) -> _Dense:
             own = np.outer(fractions, R[:, 0])
         else:
             raise ValueError(f"edge into {obj.child!r}: path joint {local} ({joint.joint_type}) has samples")
-        J = np.zeros((len(world), 3, n))
-        J[:, :, sec.cols[:K]] = spatialPointJacobian(sec.chain, fk, K, world)
-        J[:, :, sec.cols[K]] = own
         pts.append(world)
-        jacs.append(J)
         params.append(local + fractions)
+        Ks.append(np.full(len(world), K))
+        owns.append(own)
     if not pts:
-        return _Dense(np.empty((0, 3)), np.empty((0, 3, n)), np.empty(0))
-    return _Dense(np.concatenate(pts), np.concatenate(jacs), np.concatenate(params))
+        return _EdgeBase(np.empty((0, 3)), np.empty(0), np.empty(0, dtype=int), np.empty((0, 3)),
+                         sec.chain, fk, sec.cols)
+    return _EdgeBase(np.concatenate(pts), np.concatenate(params), np.concatenate(Ks),
+                     np.concatenate(owns), sec.chain, fk, sec.cols)
 
 
-def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Dense:
+def _edgeJacobian(base: _EdgeBase, idx: np.ndarray, n: int) -> np.ndarray:
+    """dp/dq (len, 3, n) of an edge's sample points idx, in the current configuration."""
+    out = np.zeros((len(idx), 3, n))
+    Ks = base.K[idx]
+    for K in np.unique(Ks):
+        rows = np.nonzero(Ks == K)[0]
+        J = np.zeros((len(rows), 3, n))
+        J[:, :, base.cols[:K]] = spatialPointJacobian(base.chain, base.fk, int(K), base.points[idx[rows]])
+        J[:, :, base.cols[K]] = base.own[idx[rows]]
+        out[rows] = J
+    return out
+
+
+def _edgeInConfiguration(base: _EdgeBase, g: np.ndarray, n: int) -> _Samples:
+    R, t = g[:3, :3], g[:3, 3]
+    return _Samples(base.points @ R.T + t, base.param,
+                    lambda idx: np.einsum('ij,vjn->vin', R, _edgeJacobian(base, np.asarray(idx), n)))
+
+
+def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
     """The frame object in one configuration (origins: (node, 'P'|'N'|'D') ->
     (position, dp/dq) in the current configuration; G: body -> 4x4 transform)."""
     vpts, vjac = [], []
@@ -244,38 +298,56 @@ def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Dense:
     seg = np.linalg.norm(np.diff(vpts, axis=0), axis=1)
     total = seg.sum()
     if total <= 0:
-        return _Dense(vpts[:1], vjac[:1], np.zeros(1))
+        return _Samples(vpts[:1], np.zeros(1), lambda idx: vjac[np.zeros(len(idx), dtype=int)])
     vfrac = np.concatenate([[0], np.cumsum(seg)]) / total
     fractions = np.linspace(0, 1, obj.samples)
     if obj.window is not None:
         fractions = np.union1d(fractions, [w for w in obj.window if 0 < w < 1])
-    # linear interpolation of points and Jacobians between the vertices (the
-    # fractions are frozen: only the vertices depend on q)
-    idx = np.clip(np.searchsorted(vfrac, fractions, side='right') - 1, 0, len(vpts) - 2)
-    span = np.maximum(vfrac[idx + 1] - vfrac[idx], 1e-300)
-    t = np.clip((fractions - vfrac[idx]) / span, 0, 1)
-    points = (1 - t)[:, None] * vpts[idx] + t[:, None] * vpts[idx + 1]
-    jac = (1 - t)[:, None, None] * vjac[idx] + t[:, None, None] * vjac[idx + 1]
-    return _Dense(points, jac, fractions)
+    # linear interpolation of points (and derivatives) between the vertices
+    # (the fractions are frozen: only the vertices depend on q)
+    vi = np.clip(np.searchsorted(vfrac, fractions, side='right') - 1, 0, len(vpts) - 2)
+    span = np.maximum(vfrac[vi + 1] - vfrac[vi], 1e-300)
+    t = np.clip((fractions - vfrac[vi]) / span, 0, 1)
+    points = (1 - t)[:, None] * vpts[vi] + t[:, None] * vpts[vi + 1]
+
+    def jacAt(idx):
+        idx = np.asarray(idx)
+        w = t[idx][:, None, None]
+        return (1 - w) * vjac[vi[idx]] + w * vjac[vi[idx] + 1]
+    return _Samples(points, fractions, jacAt)
 
 
-def _withoutRepeats(dense: _Dense) -> _Dense:
-    """Drop points equal to the one before (consecutive path joints share
-    their boundary point, and a zero-angle arc's samples coincide), so that
-    the segments around the closest sample are real ones.  A repeat's
-    derivative can differ (a point along a zero-angle arc moves as the arc
-    grows), but the closest point on a zero-length segment is its start."""
-    if len(dense.points) < 2:
-        return dense
-    keep = np.concatenate([[True], np.linalg.norm(np.diff(dense.points, axis=0), axis=1) > 1e-12])
-    return _Dense(dense.points[keep], dense.jac[keep], dense.param[keep])
+class _Prepared:
+    """An object ready for pair queries in one configuration: its samples
+    inside its window, without repeated points (consecutive path joints share
+    their boundary point, and a zero-angle arc's samples coincide, so the
+    segments around the closest sample would have no length; the closest
+    point on a zero-length segment is its start anyway), their bounding box,
+    and a k-d tree of them built on first use."""
 
+    def __init__(self, samples: _Samples, window):
+        keep = np.ones(len(samples.points), dtype=bool)
+        if window is not None:
+            keep &= (samples.param >= window[0] - 1e-12) & (samples.param <= window[1] + 1e-12)
+        index = np.nonzero(keep)[0]
+        if len(index) > 1:
+            step = np.linalg.norm(np.diff(samples.points[index], axis=0), axis=1)
+            index = index[np.concatenate([[True], step > 1e-12])]
+        self.samples = samples
+        self.index = index                              # into samples.points
+        self.points = samples.points[index]
+        self.lo = self.points.min(axis=0) if len(index) else np.full(3, np.inf)
+        self.hi = self.points.max(axis=0) if len(index) else np.full(3, -np.inf)
+        self._tree = None
 
-def _clip(dense: _Dense, window) -> _Dense:
-    if window is None:
-        return dense
-    keep = (dense.param >= window[0] - 1e-12) & (dense.param <= window[1] + 1e-12)
-    return _Dense(dense.points[keep], dense.jac[keep], dense.param[keep])
+    @property
+    def tree(self):
+        if self._tree is None:
+            self._tree = cKDTree(self.points)
+        return self._tree
+
+    def jacAt(self, i: np.ndarray) -> np.ndarray:
+        return self.samples.jacAt(self.index[i])
 
 
 # ---------------------------------------------------------------------------
@@ -312,14 +384,24 @@ def closestPointsOnSegments(p1, q1, p2, q2):
     return s, t
 
 
-def polylineClearance(A: _Dense, B: _Dense, neighbors: int = 2):
-    """The closest points of two sampled center lines: (distance, point on A,
-    its dp/dq, point on B, its dp/dq), from the segments within `neighbors`
-    of the closest pair of samples.  None if either has fewer than 2 points."""
+def closestOnPolylines(A: _Prepared, B: _Prepared, upper: float = np.inf, neighbors: int = 2):
+    """The closest points of two sampled center lines, as (distance, segment
+    of A, parameter on it, segment of B, parameter on it), from the segments
+    within `neighbors` of the closest pair of samples (found with a k-d tree
+    of the larger one).  None if either has fewer than 2 points, or if no
+    pair of samples is within `upper`."""
     if len(A.points) < 2 or len(B.points) < 2:
         return None
-    diff = A.points[:, None, :] - B.points[None, :, :]
-    i, j = np.unravel_index(np.argmin(np.einsum('ijk,ijk->ij', diff, diff)), diff.shape[:2])
+    if len(A.points) <= len(B.points):
+        d, nearest = B.tree.query(A.points, distance_upper_bound=upper)
+        i = int(np.argmin(d))
+        j = int(nearest[i]) if np.isfinite(d[i]) else -1
+    else:
+        d, nearest = A.tree.query(B.points, distance_upper_bound=upper)
+        j = int(np.argmin(d))
+        i = int(nearest[j]) if np.isfinite(d[j]) else -1
+    if j < 0 or i < 0:
+        return None
     segA = np.arange(max(0, i - neighbors), min(len(A.points) - 1, i + neighbors))
     segB = np.arange(max(0, j - neighbors), min(len(B.points) - 1, j + neighbors))
     sa, sb = np.repeat(segA, len(segB)), np.tile(segB, len(segA))
@@ -328,9 +410,7 @@ def polylineClearance(A: _Dense, B: _Dense, neighbors: int = 2):
     pb = B.points[sb] + t[:, None] * (B.points[sb + 1] - B.points[sb])
     dist = np.linalg.norm(pa - pb, axis=1)
     m = int(np.argmin(dist))
-    Ja = (1 - s[m]) * A.jac[sa[m]] + s[m] * A.jac[sa[m] + 1]
-    Jb = (1 - t[m]) * B.jac[sb[m]] + t[m] * B.jac[sb[m] + 1]
-    return dist[m], pa[m], Ja, pb[m], Jb
+    return dist[m], int(sa[m]), float(s[m]), int(sb[m]), float(t[m])
 
 
 # ---------------------------------------------------------------------------
@@ -342,7 +422,8 @@ class ClearanceResult:
     """Per configuration (rows) and pair (columns): clearance (C, P), its
     gradient over the model's global q (C, P, n), and the closest points on
     the pair's first and second object (C, P, 3).  Pairs that could not be
-    measured (an object of no length) have clearance inf and zero gradient."""
+    measured (an object of no length), or that are farther apart than the
+    cutoff, have clearance inf, zero gradient and NaN points."""
     clearance: np.ndarray
     gradient: np.ndarray
     pointsA: np.ndarray
@@ -366,9 +447,13 @@ class TreeClearance:
         self.bodyTransforms = bodyTransforms
         self.pairLabels = pairLabels or [f"{a}-{b}" for a, b in pairs]
 
-    def evaluate(self, q: Optional[np.ndarray] = None) -> ClearanceResult:
+    def evaluate(self, q: Optional[np.ndarray] = None, cutoff: Optional[float] = None) -> ClearanceResult:
         """The clearances at q (default: the model's current state; given q is
-        set on the model)."""
+        set on the model).  cutoff: if given, pairs whose clearance is more
+        than this are not measured (left at inf): those whose bounding boxes
+        are that far apart, or that have no samples that close (so a pair
+        within about half a sample spacing of the cutoff may be left out).
+        An optimizer only needs the pairs near contact."""
         model = self.model
         if q is not None:
             model.set_q(q)
@@ -383,33 +468,41 @@ class TreeClearance:
                         if (node, which) not in origins:
                             world, Jw = frames[node][which].pointsAndJacobian(np.zeros(3), n)
                             origins[(node, which)] = (world[0], Jw[0])
-        edgeDense = {}
-        for k, obj in enumerate(self.objects):
-            if isinstance(obj, EdgeObject):
-                edgeDense[k] = _edgeSamples(obj, model, sectionFK)
+        edgeBase = {k: _edgeSamples(obj, model, sectionFK)
+                    for k, obj in enumerate(self.objects) if isinstance(obj, EdgeObject)}
         C, P = len(self.bodyTransforms), len(self.pairs)
         clearance = np.full((C, P), np.inf)
         gradient = np.zeros((C, P, n))
         pointsA, pointsB = np.full((C, P, 3), np.nan), np.full((C, P, 3), np.nan)
         for c, G in enumerate(self.bodyTransforms):
-            dense = {}
+            prepared = {}
             for k, obj in enumerate(self.objects):
-                if isinstance(obj, EdgeObject):
-                    g, base = G[obj.body], edgeDense[k]
-                    dense[k] = _Dense(base.points @ g[:3, :3].T + g[:3, 3],
-                                      np.einsum('ij,vjn->vin', g[:3, :3], base.jac), base.param)
-                else:
-                    dense[k] = _frameSamples(obj, origins, G, n)
+                samples = (_edgeInConfiguration(edgeBase[k], G[obj.body], n) if isinstance(obj, EdgeObject)
+                           else _frameSamples(obj, origins, G, n))
+                prepared[k] = _Prepared(samples, obj.window)
             for p, (a, b) in enumerate(self.pairs):
-                found = polylineClearance(_withoutRepeats(dense[a]),
-                                          _withoutRepeats(_clip(dense[b], self.objects[b].window)))
+                A, B = prepared[a], prepared[b]
+                radii = self.objects[a].radius + self.objects[b].radius
+                upper = np.inf
+                if cutoff is not None:
+                    upper = cutoff + radii
+                    gap = np.linalg.norm(np.maximum(0, np.maximum(A.lo - B.hi, B.lo - A.hi)))
+                    if gap > upper:
+                        continue
+                found = closestOnPolylines(A, B, upper)
                 if found is None:
                     continue
-                dist, pa, Ja, pb, Jb = found
-                clearance[c, p] = dist - self.objects[a].radius - self.objects[b].radius
-                if dist > 0:
-                    gradient[c, p] = (pa - pb) @ (Ja - Jb) / dist
+                dist, ia, s, ib, t = found
+                pa = A.points[ia] + s * (A.points[ia + 1] - A.points[ia])
+                pb = B.points[ib] + t * (B.points[ib + 1] - B.points[ib])
+                clearance[c, p] = dist - radii
                 pointsA[c, p], pointsB[c, p] = pa, pb
+                if dist > 0:
+                    Ja = A.jacAt(np.array([ia, ia + 1]))
+                    Jb = B.jacAt(np.array([ib, ib + 1]))
+                    dpa = (1 - s) * Ja[0] + s * Ja[1]
+                    dpb = (1 - t) * Jb[0] + t * Jb[1]
+                    gradient[c, p] = (pa - pb) @ (dpa - dpb) / dist
         return ClearanceResult(clearance, gradient, pointsA, pointsB)
 
 

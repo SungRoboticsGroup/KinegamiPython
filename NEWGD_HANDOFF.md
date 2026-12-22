@@ -170,10 +170,14 @@ at the optimizer's result.  Points worth knowing:
 - Arcs are sampled for an angle of pi, so the chord error (spacing^2/(8r),
   3e-4 r at the default spacing r/20) holds for any q; sample counts and
   windows are frozen when the `TreeClearance` is built.
-- Speed is the open problem: 0.15-1.4 s per evaluation on 5-7 joint trees
-  (1-4 configurations), too slow for thousands of iterations.  It compares all
-  sample pairs of every object pair; a bounding-box broad phase and a
-  coarse-to-fine search would cut it.
+- Speed: the closest samples come from k-d trees, Jacobians are computed only
+  for the few points around each closest pair, and `evaluate(q, cutoff=...)`
+  skips pairs farther apart than the cutoff (bounding boxes, then the k-d
+  query's distance bound), measuring the rest exactly as without it.  On 5-7
+  joint trees in 4 configurations: 0.17-0.59 s exact (was 0.56-2.36 s), and
+  0.05-0.13 s with a cutoff of 2r.  What is left is mostly Python overhead
+  per pair and configuration (~0.2 ms); batching the pairs' segment
+  refinement and Jacobians would be the next step if needed.
 
 ## Next steps
 - Make the clearance fast enough, then add it to the optimizer (as
