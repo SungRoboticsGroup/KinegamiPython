@@ -320,10 +320,34 @@ conditions <= 1e-6):
   ~450, lengths 134-365), so it gains little except time on seed0.
 - Fragility: seed5 direct gave 40.1 with margin 0 and 64.0 with margin
   1e-3 r; the local minimum reached depends strongly on the path taken.
+- The periodic search (added later) matched the binary search on every tree
+  and gave the same final lengths (seed5: from state 59, 63.99, as direct).
+
+## Benchmark (`benchmarkCollisionAvoidance.py`, 2026-12-22)
+25 random trees (seeds 100-124, 4-8 joints), 4 configurations each;
+`save/overnight/benchmark/` has `summary.md` (per-tree table),
+`lengths.png`, `times.png`, `results.jsonl` and the trees (`trees/`, with
+configs, for viewConfigurations.py / inspectOverlaps.py).
+- Every converged collision-avoiding result is valid: exact clearance >=
+  8.2e-4 r, node conditions <= 9e-6, 0 KinematicTree collisions.
+- valid / median length relative to length-only / shortest valid on /
+  median time: two-stage 21/25, 1.002, 18, 26 s (gave up on 4); direct
+  25/25, 1.034, 15, 70 s; periodic 25/25, 1.044, 14, 48 s; **auto 25/25,
+  1.005, shortest on 22, 26 s** (fell back on the 4).
+- Spread between strategies can be large: seed101 two-stage 32.3 vs direct
+  20.9 (auto takes two-stage); seed100 and seed104 direct 48.8 and 54.1 vs
+  two-stage 31.3 and 28.5.  Running two-stage *and* direct and keeping the
+  shorter would be best on every tree here, at about 3x auto's time.
+- On 4 trees a collision-avoiding result is shorter than the length-only
+  optimum (down to 0.76x, seed107): the length-only runs stop at local
+  minima that a restart from the rebuilt tree escapes (rebuilding
+  re-parameterizes edges and node anchors); worth investigating for plain
+  length optimization too.
 
 ## Next steps
-1. **Default strategy:** `start='auto'` exists; decide from the benchmark
-   whether it should be the default for `avoidCollisions`.
+1. **Default strategy:** `start='auto'` was shortest on 22 of 25 benchmark
+   trees at the lowest time; decide whether it should be the default, and
+   whether a 'best of two-stage and direct' option is worth 3x the time.
 2. **Fragility:** understand seed5 (40.1 vs 64.0 for margins 0 and 1e-3 r),
    e.g. several margins or perturbed starts, before comparing with PSO.
 3. **Compare with PSO** on the comparison trees, with the same checks

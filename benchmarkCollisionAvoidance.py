@@ -1,0 +1,254 @@
+"""
+Benchmark of collision-avoiding link-length optimization on many random trees.
+
+Usage:
+    python benchmarkCollisionAvoidance.py [--trees 25] [--first-seed 100] [--workers 8] [--out DIR]
+    python benchmarkCollisionAvoidance.py --plot [--out DIR]
+
+For each tree (test_dubinsGradientDescent.randomTree with seed s, 4-8 joints and a
+branching probability chosen from the seed) and its configurations (current + 3 random,
+seed 7), it runs, each checked on the tree rebuilt as a KinematicTree:
+
+    lengthOnly   optimizeTreeLength(tree)                       (no collision checking)
+    twoStage     lengthOnly, then optimizeTreeLength(result, avoidCollisions=True)
+    direct       optimizeTreeLength(tree, avoidCollisions=True)
+    periodic     optimizeTreeLength(tree, avoidCollisions=True, start='search', search='periodic')
+    auto         start='auto': twoStage if it converges, otherwise periodic (derived from
+                 those two runs, which are exactly the runs start='auto' makes)
+
+Checks per result: total link length; time (wall, single-threaded BLAS); converged and
+the stop message; node condition error on the returned PathTree; the smallest exact
+clearance over every pair KinematicTree checks in every configuration
+(test_tubeClearance.referenceClearances); KinematicTree.detectCollisions per configuration.
+
+Trees run in parallel worker processes; each finished tree is appended to
+DIR/results.jsonl (so an interrupted run keeps what it finished; rerunning skips trees
+already there).  Trees and configurations are saved to DIR/trees/ for
+viewConfigurations.py / inspectOverlaps.py.  --plot writes DIR/lengths.png,
+DIR/times.png and DIR/summary.md from results.jsonl.
+"""
+import os
+os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+os.environ.setdefault('OMP_NUM_THREADS', '1')
+
+import argparse
+import copy
+import json
+import time
+import traceback
+import warnings
+
+import numpy as np
+
+OUT = os.path.join('save', 'overnight', 'benchmark')
+VARIANTS = ['lengthOnly', 'twoStage', 'direct', 'periodic', 'auto']
+BRANCHING = [0.0, 0.3, 0.5, 0.7]
+
+
+def treeSpec(seed):
+    """(joints, branching) of the tree with this seed: 4-8 joints and a
+    branching probability, both from the seed."""
+    rng = np.random.default_rng(seed)
+    return int(rng.integers(4, 9)), float(rng.choice(BRANCHING))
+
+
+def measure(result, run, configurations, seconds):
+    from test_tubeClearance import referenceClearances
+    from tubeClearance import buildTreeClearance
+    r = run.result
+    reference = referenceClearances(result, configurations, buildTreeClearance(result, configurations)[2])
+    finite = reference[np.isfinite(reference)]
+    collisions = getattr(run, 'collisions', None)
+    if collisions is None:
+        collisions = []
+        for configuration in configurations:
+            moved = copy.deepcopy(result)
+            moved.setConfiguration(list(configuration))
+            collisions.append(int(moved.detectCollisions()))
+    g = (np.array(r.inequality_min_history) if len(r.inequality_min_history)
+         else np.zeros(len(r.path_length_history)))
+    feasible = int(np.sum((np.array(r.constraint_error_history) < 1e-4) & ~(g < -1e-4)))
+    return dict(links=float(run.tree_after.edge_length()), total=float(result.totalLength()),
+                seconds=float(seconds), converged=bool(r.converged), message=r.message,
+                iterations=int(r.n_iter), condition=float(run.tree_after.condition_error_norm()),
+                minClearance=float(finite.min()) if finite.size else None,
+                collisions=[int(c) for c in collisions], feasibleStates=feasible,
+                states=len(r.path_length_history))
+
+
+def runTree(seed, out):
+    from dubinsGradientDescent import optimizeTreeLength
+    from test_dubinsGradientDescent import randomTree
+    from test_tubeClearance import randomConfigurations
+    warnings.simplefilter('ignore')
+    joints, branching = treeSpec(seed)
+    label = f"seed{seed}_{joints}joints"
+    record = dict(seed=seed, label=label, joints=joints, branching=branching)
+    try:
+        tree = randomTree(seed, joints, branching)
+        configurations = randomConfigurations(tree, 3, seed=7)
+        trees = os.path.join(out, 'trees')
+        os.makedirs(trees, exist_ok=True)
+        with open(os.path.join(trees, f"{label}_configs.json"), 'w') as f:
+            json.dump([list(map(float, c)) for c in configurations], f)
+        record['initialLinks'] = float(sum(l.path.length for l in tree.Links[1:]))
+
+        def save(name, result):
+            result.save(os.path.join(trees, f"{label}_{name}.tree"), saveDir=False)
+
+        start = time.time()
+        short, run = optimizeTreeLength(tree, configurations=configurations, checkCollisions=True)
+        lengthSeconds = time.time() - start
+        record['lengthOnly'] = measure(short, run, configurations, lengthSeconds)
+        save('lengthOnly', short)
+
+        start = time.time()
+        result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations)
+        record['twoStage'] = measure(result, run, configurations, lengthSeconds + time.time() - start)
+        save('twoStage', result)
+
+        start = time.time()
+        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations)
+        record['direct'] = measure(result, run, configurations, time.time() - start)
+        save('direct', result)
+
+        start = time.time()
+        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+                                         start='search', search='periodic')
+        record['periodic'] = measure(result, run, configurations, time.time() - start)
+        found = run.search
+        record['periodic'].update(searchIndex=found.index, searchStates=found.states,
+                                  searchLength=None if found.index is None else float(found.length),
+                                  searchEvaluations=found.evaluations, unguardedSteps=found.unguardedSteps)
+        save('periodic', result)
+
+        # start='auto' = twoStage if it converged, else periodic (whose own
+        # length-only run is the same run as twoStage's)
+        two = record['twoStage']
+        if two['converged']:
+            record['auto'] = dict(two, strategy='twoStage')
+        else:
+            record['auto'] = dict(record['periodic'], strategy='periodic',
+                                  seconds=two['seconds'] + record['periodic']['seconds'] - lengthSeconds)
+    except Exception:
+        record['error'] = traceback.format_exc()
+    return record
+
+
+def run(args):
+    import multiprocessing
+    os.makedirs(args.out, exist_ok=True)
+    path = os.path.join(args.out, 'results.jsonl')
+    done = set()
+    if os.path.exists(path):
+        with open(path) as f:
+            done = {json.loads(line)['seed'] for line in f if line.strip()}
+    seeds = [s for s in range(args.first_seed, args.first_seed + args.trees) if s not in done]
+    print(f"{len(seeds)} trees to run ({len(done)} already in {path}), {args.workers} workers", flush=True)
+    with multiprocessing.get_context('fork').Pool(args.workers) as pool:
+        for record in pool.imap_unordered(_runTree, [(s, args.out) for s in seeds]):
+            with open(path, 'a') as f:
+                f.write(json.dumps(record) + '\n')
+            status = 'ERROR' if 'error' in record else ' '.join(
+                f"{v} {record[v]['links']:.2f}" for v in VARIANTS)
+            print(f"{record['label']}: {status}", flush=True)
+
+
+def _runTree(args):
+    return runTree(*args)
+
+
+def plot(args):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    path = os.path.join(args.out, 'results.jsonl')
+    with open(path) as f:
+        records = [json.loads(line) for line in f if line.strip()]
+    errors = [r for r in records if 'error' in r]
+    records = sorted((r for r in records if 'error' not in r), key=lambda r: (r['joints'], r['seed']))
+    avoiding = ['twoStage', 'direct', 'periodic', 'auto']
+    colors = dict(lengthOnly='0.5', twoStage='C0', direct='C1', periodic='C2', auto='C3')
+
+    def valid(m):
+        return m['converged'] and sum(m['collisions']) == 0 and m['condition'] < 1e-4
+
+    # lengths relative to length-only
+    fig, ax = plt.subplots(figsize=(max(8, 0.45 * len(records)), 5))
+    x = np.arange(len(records))
+    for i, v in enumerate(avoiding):
+        rel = np.array([r[v]['links'] / r['lengthOnly']['links'] for r in records])
+        ok = np.array([valid(r[v]) for r in records])
+        dx = (i - 1.5) * 0.18
+        ax.scatter(x[ok] + dx, rel[ok], color=colors[v], label=v, s=25)
+        ax.scatter(x[~ok] + dx, rel[~ok], color=colors[v], marker='x', s=40)
+    ax.axhline(1, color='0.5', linestyle=':')
+    ax.set_yscale('log')
+    ax.set_xticks(x)
+    ax.set_xticklabels([r['label'] for r in records], rotation=70, fontsize=7)
+    ax.set_ylabel('link length / length-only link length')
+    ax.set_title('Collision-avoiding link length relative to length-only (x: invalid or gave up)')
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(args.out, 'lengths.png'), dpi=120)
+
+    fig, ax = plt.subplots(figsize=(max(8, 0.45 * len(records)), 5))
+    for i, v in enumerate(['lengthOnly'] + avoiding):
+        ax.scatter(x + (i - 2) * 0.15, [r[v]['seconds'] for r in records], color=colors[v], label=v, s=20)
+    ax.set_yscale('log')
+    ax.set_xticks(x)
+    ax.set_xticklabels([r['label'] for r in records], rotation=70, fontsize=7)
+    ax.set_ylabel('wall time (s)')
+    ax.set_title('Time per variant')
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(args.out, 'times.png'), dpi=120)
+
+    lines = [f"# Benchmark ({len(records)} trees, {len(errors)} errors)", "",
+             "| variant | valid | median length / length-only | best on | median time (s) |",
+             "|---|---|---|---|---|"]
+    best = {v: 0 for v in avoiding if v != 'auto'}
+    for r in records:
+        candidates = {v: r[v]['links'] for v in best if valid(r[v])}
+        if candidates:
+            low = min(candidates.values())
+            for v, L in candidates.items():
+                if L <= low * (1 + 1e-4):
+                    best[v] += 1
+    for v in ['lengthOnly'] + avoiding:
+        ok = [r for r in records if valid(r[v])]
+        rel = [r[v]['links'] / r['lengthOnly']['links'] for r in ok]
+        lines.append(f"| {v} | {len(ok)}/{len(records)} | {np.median(rel) if rel else float('nan'):.3f} | "
+                     f"{best.get(v, '-')} | {np.median([r[v]['seconds'] for r in records]):.1f} |")
+    lines += ["", "Valid: converged, 0 KinematicTree collisions in every configuration, node condition "
+              "error < 1e-4 (length-only is never meant to avoid collisions).  'best on': trees where "
+              "the variant's valid result is shortest (ties within 1e-4 count for each).", "",
+              "| tree | " + " | ".join(['lengthOnly'] + avoiding) + " |", "|---|" + "---|" * (1 + len(avoiding))]
+    for r in records:
+        cells = []
+        for v in ['lengthOnly'] + avoiding:
+            m = r[v]
+            mark = '' if valid(m) else (' (collides)' if v == 'lengthOnly' else ' ✗')
+            cells.append(f"{m['links']:.2f}{mark}")
+        lines.append(f"| {r['label']} | " + " | ".join(cells) + " |")
+    for r in errors:
+        lines += ["", f"Error in {r['label']}:", "```", r['error'], "```"]
+    with open(os.path.join(args.out, 'summary.md'), 'w') as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines[:4 + len(avoiding) + 1]))
+    print(f"Wrote {args.out}/lengths.png, times.png, summary.md")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--trees', type=int, default=25)
+    parser.add_argument('--first-seed', type=int, default=100)
+    parser.add_argument('--workers', type=int, default=8)
+    parser.add_argument('--out', default=OUT)
+    parser.add_argument('--plot', action='store_true')
+    args = parser.parse_args()
+    plot(args) if args.plot else run(args)
+
+
+if __name__ == '__main__':
+    main()
