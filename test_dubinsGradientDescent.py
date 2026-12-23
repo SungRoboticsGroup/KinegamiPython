@@ -61,6 +61,32 @@ def randomTree(seed, nJoints, probabilityOfBranching=0.5, cubeSize=10):
     return makeTubularKinematicTree(spec)
 
 
+def randomChain(seed, nJoints, cubeSize=10):
+    """A random serial chain built by the gimbal algorithm, as randomChain.py and
+    parameterSweep.generateRandomChain build them (same joint types and poses
+    from SE3.Rand in the cube), with its own random generator like randomTree.
+    nJoints counts real joints; appendGeneralizedGimbal adds waypoints between
+    them, so the returned KinematicChain has more joints than that."""
+    from KinematicChain import KinematicChain
+    rng = np.random.default_rng(seed)
+    np.random.seed(seed)   # SE3.Rand uses numpy's global generator
+    bounds = (-cubeSize / 2, cubeSize / 2)
+    constructors = [
+        lambda pose: TransverseRevolute(r=r, Pose=pose, minAngle=-np.pi / 2, maxAngle=np.pi / 2),
+        lambda pose: CoaxialRevolute(r=r, Pose=pose, neutralLength=2, minAngle=-np.pi / 2, maxAngle=np.pi / 2),
+        lambda pose: Prismatic(r=r, neutralLength=3, minLength=1, maxLength=5, Pose=pose),
+    ]
+
+    def newJoint():
+        pose = SE3.Rand(xrange=bounds, yrange=bounds, zrange=bounds)
+        return constructors[rng.integers(len(constructors))](pose)
+
+    chain = KinematicChain(newJoint(), gimbal=True)
+    for _ in range(1, nJoints):
+        chain.appendGeneralizedGimbal(newJoint())
+    return chain
+
+
 def frameError(A, B):
     """Largest entry of A - B (4x4 arrays or SE3)."""
     A = A.A if isinstance(A, SE3) else A
