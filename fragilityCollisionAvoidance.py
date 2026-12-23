@@ -9,9 +9,12 @@ Usage:
 
 Trees: seed5_6joints, seed3_7joints, seed11_6joints (compareCollisionAvoidance.py's) and
 seed100_7joints (the benchmark's), 4 configurations each (current + 3 random, seed 7).
-Runs per tree: margins 0, 1e-4, 5e-4, 1e-3 (the default), 2e-3 r; and at the default
-margin, four starts with the tree's variables perturbed by Gaussian noise of standard
-deviation 1e-3 (q_initial; the inner loop repairs the node conditions first).  Each
+Runs per tree: margins 0 (the default, DEFAULT_MARGIN_RADII), 1e-4, 5e-4, 1e-3, 2e-3 r;
+and at the default margin, four starts with the tree's variables perturbed by Gaussian
+noise of standard deviation 1e-3 (q_initial; the inner loop repairs the node conditions
+first).  Everything else is optimizeTreeLength's defaults.  (The overnight run,
+save/overnight/fragility/, used the defaults of that time: margin 1e-3 r for the
+perturbed starts, the earlier sampling, max_inequality_violation r/2.)  Each
 result is checked (node conditions, exact clearance, KinematicTree collisions).
 Results go to DIR/results.jsonl (one line per run); --plot writes DIR/fragility.png.
 """
@@ -27,12 +30,14 @@ import warnings
 
 import numpy as np
 
-OUT = os.path.join('save', 'overnight', 'fragility')
+OUT = os.path.join('save', 'fragility')
 TREES = {'seed5_6joints': (5, 6, 0.3), 'seed3_7joints': (3, 7, 0.7), 'seed11_6joints': (11, 6, 0.5),
          'seed100_7joints': (100, 7, 0.7)}
 MARGINS = [0.0, 1e-4, 5e-4, 1e-3, 2e-3]
 PERTURBATIONS = 4
 NOISE = 1e-3
+
+from dubinsGradientDescent import DEFAULT_MARGIN_RADII as PERTURBED_MARGIN   # the perturbed starts' margin
 
 
 def jobs():
@@ -40,7 +45,7 @@ def jobs():
         for margin in MARGINS:
             yield dict(label=label, margin=margin, perturbation=None)
         for k in range(PERTURBATIONS):
-            yield dict(label=label, margin=1e-3, perturbation=k)
+            yield dict(label=label, margin=PERTURBED_MARGIN, perturbation=k)
 
 
 def runJob(job):
@@ -108,7 +113,7 @@ def plot(args):
                 ax.scatter(i + 0.35, r['links'], color='C3', marker='^' if valid else 'x', s=40)
     for m, margin in enumerate(MARGINS):
         ax.scatter([], [], color=plt.cm.viridis(m / (len(MARGINS) - 1)), label=f"margin {margin:g} r")
-    ax.scatter([], [], color='C3', marker='^', label=f"perturbed start (noise {NOISE:g}), margin 1e-3 r")
+    ax.scatter([], [], color='C3', marker='^', label=f"perturbed start (noise {NOISE:g}), margin {PERTURBED_MARGIN:g} r")
     ax.set_xticks(range(len(labels)))
     ax.set_xticklabels(labels)
     ax.set_ylabel('link length (collision-free, direct)')
