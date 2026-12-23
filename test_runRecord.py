@@ -124,8 +124,33 @@ def testNoRecord():
     assert run.record is None and set(os.listdir(ROOT)) == before and run.recordingSeconds == 0
 
 
+def testGivenStart():
+    """A q_initial passed to optimizeTreeLength starts the run from it,
+    recorded or not, with identical results (it reached optimize_tree twice
+    with recording on, a TypeError)."""
+    from dubins_gd.path_optimizer import TreeModel
+    from dubinsGradientDescent import toPathTree
+    tree = randomTree(0, 4, 0.0)
+    configurations = randomConfigurations(tree, 3, seed=7)
+    model = TreeModel(toPathTree(tree).copy().resolve_targets())
+    q0 = model.get_q() + 1e-3 * np.random.default_rng(0).standard_normal(model.n_total)
+    out = []
+    for record in (True, False):
+        _, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+                                    q_initial=q0, record=record)
+        out.append(run)
+    a, b = out
+    assert np.array_equal(a.result.q_history[0], b.result.q_history[0])
+    assert not np.array_equal(a.result.q_history[0], model.get_q())
+    assert np.array_equal(a.result.q_final, b.result.q_final)
+    view = loadRun(a.record)
+    assert np.array_equal(view.stages['direct'].q_initial, q0)
+    return f"links {a.tree_after.edge_length():.4f} both ways"
+
+
 if __name__ == '__main__':
-    tests = [testRecordContents, testRerunLoads, testKilledRunResumes, testOtherCallRefused, testNoRecord]
+    tests = [testRecordContents, testRerunLoads, testKilledRunResumes, testOtherCallRefused, testNoRecord,
+             testGivenStart]
     failed = 0
     for test in tests:
         start = time.time()

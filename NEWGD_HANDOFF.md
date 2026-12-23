@@ -370,6 +370,37 @@ conditions <= 1e-6):
 - The periodic search (added later) matched the binary search on every tree
   and gave the same final lengths (seed5: from state 59, 63.99, as direct).
 
+### Rerun with the current defaults (2026-12-22, evening)
+Margin 0, contact tolerance 6e-4 r, derived spacing, the sampling fixes,
+max_inequality_violation 0.01 r; `save/compare/` (one log per tree, trees,
+configs, run records in `runs/`).  Times are not comparable with the table
+above: the six trees ran in parallel alongside the fragility runs (18
+processes on 22 logical cores), the table above one at a time.
+
+| tree | length only | two-stage | direct | search | periodic |
+|---|---|---|---|---|---|
+| seed0, 4 joints | 10.094 (1 collision) | **10.095**, 3 s | 10.095, 23 s | 10.095, 4 s | 10.095, 10 s |
+| seed1, 5 joints | 20.818 | **20.533**, 19 s | 20.848, 124 s | 20.848, 109 s | 20.848, 84 s |
+| seed3, 7 joints | 24.021 (16) | **29.140**, 48 s | 30.247, 168 s | 29.278, 124 s | 29.278, 120 s |
+| seed11, 6 joints | 17.630 (53) | **19.483**, 35 s | 20.886, 85 s | = direct | = direct |
+| seed5, 6 joints | 39.227 (9) | gave up, 181 s | **40.106**, 204 s | = direct | 40.106, 116 s |
+| seed8, 7 joints | 27.318 (66) | gave up, 100 s | **64.092**, 448 s | 64.092, 310 s | 64.092, 303 s |
+
+- Every converged collision-avoiding result is valid: 0 KinematicTree
+  collisions, exact clearance >= -1.7e-4 r, node conditions <= 1e-6.
+- Against margin 1e-3 r: seed5 63.99 -> 40.106 (every strategy that
+  converges), seed11 two-stage 19.724 -> 19.483, seed8 64.112 -> 64.092;
+  seed3 two-stage 28.909 -> 29.140 (longer: margin 0 leads it into another
+  minimum; the 10-tree end-to-end run saw the same).  seed0 and seed1
+  unchanged.
+- Two-stage is still the best whenever it converges and still gives up on
+  seed5 and seed8 (seed8 now through the divergence guard), where
+  start='auto' falls back to the periodic search: 40.106 and 64.092.  PSO
+  reached 21.95 and 27.03 on those two (old defaults): the local-minimum
+  gap remains.
+- The periodic search finds a collision-free state on seed5 (state 59)
+  where the binary search finds none; both end at 40.106.
+
 ## Benchmark (`benchmarkCollisionAvoidance.py`, 2026-12-22)
 25 random trees (seeds 100-124, 4-8 joints), 4 configurations each;
 `save/overnight/benchmark/` has `summary.md` (per-tree table),
@@ -458,6 +489,20 @@ seed100 (`save/overnight/fragility/fragility.png`, `results.jsonl`):
   margin of 1e-3 r costs 60% of the length here; flat end caps (which loosen
   most contacts) may matter more than the margin.
 
+### Rerun with the current defaults (2026-12-22, evening)
+`save/fragility/` (`fragility.png`, `results.jsonl`, run records in
+`runs/`); the perturbed starts now run at the default margin, 0.  All 36
+runs converged and are valid (exact clearance >= -6.8e-5 r).
+- seed5 is still bistable in the margin: 0 and 1e-4 r give 40.106/40.107,
+  5e-4, 1e-3 and 2e-3 r give 63.98, 63.99 and 65.63.  The four perturbed
+  starts at margin 0 all give 40.106 (at margin 1e-3 r they all gave 64.0),
+  so at the default margin the 40.1 minimum is robust to the start.
+- seed3, seed11, seed100: every run within 0.01 (30.247-30.252,
+  20.886-20.890, 48.815-48.825); length rises slightly with the margin.
+- The first attempt at the perturbed starts failed: `optimizeTreeLength`
+  passed a caller's `q_initial` to `optimize_tree` twice (fixed; see "Run
+  records").
+
 ## PSO on the comparison trees (`comparePSO.py`, 2026-12-22)
 optimizationFunctions.optimizeTree at its defaults (power 1, DFS outward,
 one pass per joint as parameterSweep.py, parallel), same trees and
@@ -545,7 +590,12 @@ writing):
   the record (seed3 auto: 8.3 vs 4.5 MB), hence the default 10.  (Total
   CPU per call varied up to 2x between processes on the loaded machine, so
   the exclusion is checked by construction, not by totals.)
-- Tests: `test_runRecord.py` (5), NewGD `tests/test_recording.py` (9).
+- Tests: `test_runRecord.py` (6), NewGD `tests/test_recording.py` (9).
+- A `q_initial` passed to `optimizeTreeLength` (through `optimize_tree`'s
+  keyword arguments) starts the stages that start from the given tree
+  (lengthOnly, direct, single); until 2026-12-22 evening it reached
+  `optimize_tree` twice (a TypeError, with or without recording;
+  `test_runRecord.testGivenStart`).
 
 ## Clearance accuracy: geometry, sampling, end caps and the error budget (2026-12-22)
 Written to be reusable as a paper appendix.  Code: `tubeClearance.py`
@@ -697,9 +747,9 @@ Gradient-descent integration only; Kinegami's own known issues are in
   seed104 crept).  The default is now 0.01 r (see "seed108: the outer step
   overshoots a curved contact"); overshoots below 0.01 r are still kept
   and repaired, so a milder version of the creep remains possible.
-- **Results before 2026-12-22 used the old defaults.**  The benchmark has
-  been rerun (`save/benchmark_margin0/`); the fragility, comparison and
-  flat-end runs (`save/overnight/`)
+- **Results before 2026-12-22 used the old defaults.**  The benchmark,
+  comparison and fragility runs have been rerun (`save/benchmark_maxviol0.01/`,
+  `save/compare/`, `save/fragility/`); the flat-end runs (`save/overnight/`)
   ran with margin 1e-3 r, contact tolerance 1e-4 r and the earlier
   sampling (straights and joint parts sampled more sparsely as described in
   "Clearance accuracy"), so their numbers need rerunning before they are
@@ -737,10 +787,9 @@ Gradient-descent integration only; Kinegami's own known issues are in
 
 ## Next steps
 In the order planned:
-1. **Rerun the comparison (and fragility) with the new defaults**, with
-   recording on, and redo their summaries and plots (the benchmark is done:
-   `save/benchmark_margin0/`, and with max_inequality_violation 0.01 r,
-   now the default: `save/benchmark_maxviol0.01/`).
+1. Done 2026-12-22: the benchmark, comparison and fragility reruns with
+   the current defaults (`save/benchmark_maxviol0.01/`, `save/compare/`,
+   `save/fragility/`).
 2. **Default strategy:** decide from (1) whether `start='auto'` becomes the
    default (on the rerun benchmark: valid on 25/25, shortest within 0.01 on
    23, median 18 s, the cheapest collision-avoiding strategy), and

@@ -658,7 +658,14 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                                start=start, search=search, checkEvery=checkEvery, flatEnds=flatEnds,
                                optimizeKwargs=dict(optimizeKwargs)))
 
+    # A q_initial passed through optimizeKwargs is in the layout of `tree`'s own
+    # model, so it starts the stages that start from `tree` (lengthOnly,
+    # direct, single), not two-stage (a rebuilt tree) or the search's run.
+    givenStart = optimizeKwargs.pop('q_initial', None)
+
     def runStage(name, startTree, stagePathTree, kwargs, q_initial=None, clearanceOptions=None):
+        if q_initial is None and startTree is tree:
+            q_initial = givenStart
         if recorder is None:
             return optimize_tree(stagePathTree, q_initial=q_initial, **kwargs)
         return recorder.stage(name, startTree, rootOnAxis, stagePathTree, kwargs, q_initial, clearanceOptions)
