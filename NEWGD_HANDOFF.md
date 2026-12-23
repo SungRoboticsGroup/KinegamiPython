@@ -194,7 +194,8 @@ at the optimizer's result.  Points worth knowing:
   with a cutoff of 2r.  What is left is the per-pair k-d queries and
   preparing each object per configuration, about a third each.  With every
   structure pair and live windows (51-291 pairs on 4-7 joint trees): 24-349
-  ms exact, 19-78 ms with a cutoff of 2r (single-threaded BLAS).
+  ms exact, 19-78 ms with a cutoff of 2r (single-threaded BLAS).  Later
+  speed-ups with identical output: see "Clearance speed-ups" below.
 
 ## Collision avoidance (`optimizeTreeLength(..., collisionCheck=...)`)
 **The API (2026-12-23, user):** one parameter, `collisionCheck`, replaces
@@ -1118,16 +1119,85 @@ profile.md, `<label>_<check>.prof`: `python -m pstats` or snakeviz).
   views (`_Prepared.__init__`, about 170 per evaluation on seed5) 16-20%,
   and their k-d trees 5-8%; the material Jacobians 7-13%; edge and frame
   samples 6-10%; forward kinematics 1-3%.
-- Worth speeding up, in that order (no code changed): build each object's
-  view and k-d tree once per configuration and evaluation rather than once
-  per pair (an object appears in many pairs); vectorize the flat-end
-  distance across pairs; batch the k-d queries.  NewGD's linear algebra is
-  not worth touching.
+- Worth speeding up, as planned here: build each object's view and k-d
+  tree once per configuration and evaluation rather than once per pair;
+  vectorize the flat-end distance across pairs; batch the k-d queries.
+  NewGD's linear algebra is not worth touching.  (Measured more closely in
+  "Clearance speed-ups" below: the first two were already so, and the third
+  saves little; what helped was different.)
 - Times are approximate: the machine ran 20-21 single-threaded processes.
   The sampler adds about 30% (seed1 'always' took 318 s plain, 416 s
   sampled, same load); cProfile about as much (its runs took 0.95-1.1x the
   sampled ones).  'adaptive' costs about what 'always' does on these trees,
   since its run from the found state dominates.
+
+## Clearance speed-ups (`timeClearance.py`, 2026-12-23)
+`TreeClearance.evaluate` is 1.16-1.78x faster, with **bitwise identical
+clearances and gradients**: on 120 recorded states of the profile runs
+(seed1_5joints, seed5_6joints, chain302_6joints, 40 each) and 36 of the
+benchmark's largest (seed209_10joints, seed201_9joints, chain309_8joints,
+12 each), all from `collisionCheck='always'` runs, evaluated as the
+optimizer does (flat ends, cutoff margin + 2r).  `timeClearance.py` runs
+the old and new code in alternating subprocesses (CPU time, 4 rounds) and
+checks every output against a reference from the old code.  Output
+`save/clearanceSpeed/` (timings.png, timings.json, reference.npz).
+
+| case | before (ms) | after (ms) | speedup |
+|---|---|---|---|
+| seed1_5joints | 178 | 153 | 1.16x |
+| seed5_6joints | 255 | 186 | 1.37x |
+| chain302_6joints | 207 | 173 | 1.20x |
+| seed209_10joints | 760 | 427 | 1.78x |
+| seed201_9joints | 322 | 279 | 1.16x |
+| chain309_8joints | 484 | 340 | 1.42x |
+
+(The machine ran 13-15 other single-threaded processes; repeated
+comparisons agree to a few percent.)  What changed:
+- **Flat-end sampling is culled** (`flatEndDistance.lowerBound`, used in
+  `minimizeOverCenterLines`).  The flat-end distance was already vectorized
+  across pairs (about 25 `distance` calls per evaluation); the cost was its
+  first pass, the distance at every sample of the round part's whole center
+  line (19-31 thousand points per evaluation at r/20).  Now each piece of
+  the flat part has a ball holding its center line (`Tubes.ballC`,
+  `ballR`), the distance to the nearest ball less r bounds `distance` from
+  below, and a sample whose bound is more than the search's slack above
+  its row's known distance is skipped: it can be neither the minimum nor
+  make its interval searched, so the result is unchanged.  A fifth to a third
+  of the samples remain; that pass went from 24-32 to about 10 ms per
+  evaluation.  The root search itself was 10-14 ms, so loosening its 1e-12
+  tolerance would gain at most ~4% (and change the gradients): not done.
+- **k-d trees are built with `balanced_tree=False, compact_nodes=False,
+  leafsize=32`** (`_Prepared.tree`): for these polylines builds plus queries
+  take about half the time of scipy's defaults, with the same nearest
+  neighbours (2471 queries checked separately, and the outputs above).
+- **`_Prepared` does less**: a full view uses the samples as they are
+  (rather than interpolating with weight 0) and computes its step lengths
+  once; a windowed view's interior is a slice of the samples (the
+  parameter is nondecreasing; checked, with the old path as fallback) and
+  reuses the full view's repeat test; bounding boxes are computed on first
+  use and only for the current configuration's views (all views of every
+  earlier configuration were stacked again for each configuration);
+  `length` (only read for full views) is lazy.  Checked on 4592 views:
+  identical arrays.
+
+Measured and not done:
+- **One tree per object per configuration** was already the case: full
+  views' trees are built at most once per evaluation.  The trees still
+  built per pair are those of the windowed views (86 per evaluation on
+  seed5, each used once).  Querying the windowed view's points against the
+  other object's full tree instead is slower (0.48 against 0.33 s on
+  seed5's queries): a query costs about 15x what inserting a point does,
+  so querying the smaller set against the larger set's tree wins.
+- **Batching the k-d queries** saves only the call overhead, about 30 us a
+  call, ~200 calls per evaluation: at most 3% (and `distance_upper_bound`
+  must be a scalar, so pairs would be grouped by bound).
+
+Where the time goes now (seed5, ~190 ms per evaluation, wall-clock
+wrappers): the flat-end values 70 ms (the center-line search 37, of which
+`Tubes.at` 12; the material Jacobians 17; configuring the pieces 10), the
+k-d queries and builds 45 ms, `_Prepared` 20 ms, frame and edge samples 15
+ms.  What remains is mostly Python loops over jobs and pairs
+(`_materialJacobians`, `_configuredPieces`) and inherent k-d work.
 
 ## Known issues
 Gradient-descent integration only; Kinegami's own known issues are in
@@ -1163,8 +1233,9 @@ Gradient-descent integration only; Kinegami's own known issues are in
   when it passes KinematicTree's check (with flat ends two-stage then
   usually stays there, as on seed123).
 - **Evaluation cost** is mostly fixed per pair (k-d queries, preparing each
-  object per configuration), so coarser sampling saves little; the error
-  budget fixes the spacing at r/20 anyway.
+  object per configuration, the flat-end values), so coarser sampling saves
+  little; the error budget fixes the spacing at r/20 anyway.  (Now
+  1.16-1.78x lower: "Clearance speed-ups".)
 - **testUnrepairableStartGivesUp takes ~50 s** since straights are
   resampled as they grow (it gave up after 1 step in 4 s before, through
   the divergence guard; then after 20 steps in ~100 s; with
@@ -1214,7 +1285,9 @@ In the order planned:
    PSO to try to escape to a lower one.
 6. **NewGD:** merge `inequality-constraints` into NewGD's `main` (after
    review; both branches are pushed).
-7. Smaller items: per-pair evaluation cost.  (Done: checking collisions
+7. Smaller items: per-pair evaluation cost (1.16-1.78x lower,
+   "Clearance speed-ups"; next would be the Python loops in
+   `_materialJacobians` and `_configuredPieces`).  (Done: checking collisions
    during the length-only run, `collisionCheck='adaptive'`; pruning run
    records, `pruneRuns.py`.)  The periodic schedule's "unguarded steps"
    turned out to be stretches of states missing the node conditions, which

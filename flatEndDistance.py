@@ -108,6 +108,19 @@ class Tubes:
             self.physical[t, np.where(e == 0, 0, self.count[t] - 1), e] = False
         self.n = np.cross(self.e1, self.e2)
         self.S = np.concatenate([np.zeros((T, 1)), np.cumsum(self.L, axis=1)], axis=1)   # arc length at each boundary
+        # a ball holding each piece's center line (for lowerBound): a segment's
+        # around its midpoint; an arc of at most a half turn's around its chord's
+        # midpoint (its points see the chord at an angle of at least 90 degrees),
+        # a longer arc's around its circle's center; radii -inf for no piece
+        arc = self.R > 0
+        theta = self.L / np.where(arc, self.R, 1.0)
+        minor = arc & (theta <= np.pi)
+        R_, c, d = self.R[..., None], np.cos(theta)[..., None], np.sin(theta)[..., None]
+        chord = self.origin + R_ * ((1 + c) * self.e1 + d * self.e2) / 2
+        self.ballC = np.where(~arc[..., None], self.origin + self.L[..., None] / 2 * self.e2,
+                              np.where(minor[..., None], chord, self.origin))
+        radius = np.where(~arc, self.L / 2, np.where(minor, self.R * np.sin(np.minimum(theta, np.pi) / 2), self.R))
+        self.ballR = np.where(self.has, radius + 1e-9 * (self.R + self.L) + 1e-12, -np.inf)
 
     def at(self, t: np.ndarray, s: np.ndarray):
         """Points, unit tangents, piece and fraction along it, at arc lengths s of tubes t."""
@@ -231,6 +244,16 @@ def distance(tubes: Tubes, t: np.ndarray, X: np.ndarray, full: bool = True, dept
     return Closest(out, z, normal, kind, piece, fraction)
 
 
+def lowerBound(tubes: Tubes, t: np.ndarray, X: np.ndarray) -> np.ndarray:
+    """A lower bound of distance(tubes, t, X): the distance from X to the
+    nearest of the balls holding tube t's piece center lines, less r (every
+    feature distance() measures, a side's foot, a disc or an end ball, is
+    centred on the center line, within r of it).  A few array operations,
+    for culling points before distance()."""
+    rel = X[:, None, :] - tubes.ballC[t]
+    return np.min(np.sqrt(np.einsum('mki,mki->mk', rel, rel)) - tubes.ballR[t], axis=1) - tubes.r[t]
+
+
 def minimizeOverCenterLines(tubes: Tubes, tx: np.ndarray, ty: np.ndarray, lo: np.ndarray, hi: np.ndarray,
                             spacing: float, iterations: int = 60):
     """For each row: the smallest signed distance from a point of tube tx's
@@ -243,7 +266,9 @@ def minimizeOverCenterLines(tubes: Tubes, tx: np.ndarray, ty: np.ndarray, lo: np
     (spacing / 2)^2 (1/d + 1/R) / 2 above it: spacing^2 / (4 r) at contact
     (d = r = R).  Every interval with an end within that of the best sample
     (and the best sample's own) is searched, so the minimum is not missed; the
-    search is a bracketed root search on the derivative."""
+    search is a bracketed root search on the derivative.  Samples whose
+    lowerBound already exceeds that threshold are not measured (left at inf),
+    which changes nothing: they could neither be the best nor start a search."""
     F = len(tx)
     # sample arc lengths, all rows in one array
     cuts = np.clip(tubes.S[tx], lo[:, None], hi[:, None])                    # (F, K + 1)
@@ -262,7 +287,22 @@ def minimizeOverCenterLines(tubes: Tubes, tx: np.ndarray, ty: np.ndarray, lo: np
     last = np.append(row[1:] != row[:-1], True)
     s = np.concatenate([left, right[last]])
     of = np.concatenate([row, row[last]])
-    d = distance(tubes, ty[of], tubes.at(tx[of], s)[0], full=False)
+    # d at every sample, but where a sample's lowerBound is more than slack
+    # above a row's known distance (at its sample of smallest bound) it can
+    # neither be the minimum nor make its intervals searched: left at inf
+    X = tubes.at(tx[of], s)[0]
+    bound = lowerBound(tubes, ty[of], X)
+    smallest = np.full(F, np.inf)
+    np.minimum.at(smallest, of, bound)
+    probe = np.nonzero(bound == smallest[of])[0]
+    known = np.full(F, np.inf)
+    np.minimum.at(known, of[probe], distance(tubes, ty[of[probe]], X[probe], full=False))
+    # d >= r_x - (overlap): near contact d is about r; deeper, the bound is not needed
+    slack = spacing ** 2 / (4 * tubes.r[tx])
+    limit = known + slack
+    keep = np.nonzero(bound <= (limit + 1e-9 * (1 + np.abs(limit)))[of])[0]
+    d = np.full(len(s), np.inf)
+    d[keep] = distance(tubes, ty[of[keep]], X[keep], full=False)
     dLeft = d[:len(row)]
     dRight = np.empty(len(row))
     dRight[:-1] = dLeft[1:]
@@ -271,8 +311,6 @@ def minimizeOverCenterLines(tubes: Tubes, tx: np.ndarray, ty: np.ndarray, lo: np
     np.minimum.at(value, of, d)
     first = np.nonzero(d == value[of])[0]
     where[of[first]] = s[first]
-    # d >= r_x - (overlap): near contact d is about r; deeper, the bound is not needed
-    slack = spacing ** 2 / (4 * tubes.r[tx])
     search = np.minimum(dLeft, dRight) <= (value + slack)[row]
     i = np.nonzero(search)[0]
     sa, sb, ro = left[i], right[i], row[i]

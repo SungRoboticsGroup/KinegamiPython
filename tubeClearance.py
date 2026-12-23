@@ -214,6 +214,8 @@ class _Samples:
     jacAt: object
     edge: object = None                  # for an edge: its _EdgeBase (current configuration)
     rotation: Optional[np.ndarray] = None  # and the rotation taking it to this configuration
+    distinct: Optional[np.ndarray] = None  # per point: not a repeat of the one before (set by _Prepared)
+    monotonic: Optional[bool] = None       # param nondecreasing (set by _Prepared)
 
 
 @dataclass
@@ -403,6 +405,12 @@ def _framePieces(obj: FrameObject, origins: dict, G: dict) -> _Pieces:
     return out
 
 
+def _stepLengths(points: np.ndarray) -> np.ndarray:
+    """|points[i + 1] - points[i]| (as np.linalg.norm(np.diff(points, axis=0), axis=1))."""
+    delta = points[1:] - points[:-1]
+    return np.sqrt(np.add.reduce(delta * delta, axis=1))
+
+
 class _Prepared:
     """An object ready for pair queries in one configuration: its samples,
     or with a window (lo, hi) in the samples' parameter only the stretch
@@ -416,10 +424,18 @@ class _Prepared:
 
     def __init__(self, samples: _Samples, window=None, windowGradient=None):
         V = len(samples.points)
+        P = samples.points
         corrections = {}                                # point index -> extra dp/dq (3, n)
+        self._length = None
         if window is None or V == 0:
             i0 = np.arange(V)
             i1, w = i0, np.zeros(V)
+            points = P                                  # (1 - 0) p + 0 p is p
+            step = _stepLengths(P)
+            distinct = np.concatenate([[True], step > 1e-12]) if V else np.zeros(0, dtype=bool)
+            samples.distinct = distinct                 # for the windowed views of these samples
+            if distinct.all():
+                self._length = float(step.sum())
         else:
             lo, hi = window
             param = samples.param
@@ -433,8 +449,15 @@ class _Prepared:
                 span = param[j + 1] - param[j]
                 if span <= 0:
                     return j, j, 0.0, None
-                return j, j + 1, (u - param[j]) / span, (samples.points[j + 1] - samples.points[j]) / span
-            inside = np.nonzero((param > lo) & (param < hi))[0]
+                return j, j + 1, (u - param[j]) / span, (P[j + 1] - P[j]) / span
+            if samples.monotonic is None:
+                samples.monotonic = bool(np.all(param[1:] >= param[:-1]))
+            if samples.monotonic:                       # the samples inside are a stretch a, ..., b - 1
+                a = int(np.searchsorted(param, lo, side='right'))
+                b = max(a, int(np.searchsorted(param, hi, side='left')))
+                inside = np.arange(a, b)
+            else:
+                inside = np.nonzero((param > lo) & (param < hi))[0]
             (s0, s1, sw, sdu), (e0, e1, ew, edu) = at(lo), at(hi)
             i0 = np.concatenate([[s0], inside, [e0]]).astype(int)
             i1 = np.concatenate([[s1], inside, [e1]]).astype(int)
@@ -446,10 +469,16 @@ class _Prepared:
                     corrections[0] = np.outer(sdu, dlo)
                 if edu is not None and np.any(dhi):
                     corrections[len(i0) - 1] = np.outer(edu, dhi)
-        points = (1 - w)[:, None] * samples.points[i0] + w[:, None] * samples.points[i1]
-        if len(points) > 1:
-            step = np.linalg.norm(np.diff(points, axis=0), axis=1)
-            distinct = np.concatenate([[True], step > 1e-12])
+            # the cut ends interpolated, the samples between as they are
+            ends = (1 - w[[0, -1]])[:, None] * P[i0[[0, -1]]] + w[[0, -1]][:, None] * P[i1[[0, -1]]]
+            points = np.concatenate([ends[:1], P[a:b] if samples.monotonic else P[inside], ends[1:]])
+            if samples.monotonic and samples.distinct is not None and len(inside):
+                # inside, a sample repeats the one before it as in the full view
+                distinct = np.concatenate([[True], _stepLengths(points[:2]) > 1e-12, samples.distinct[a + 1:b],
+                                           _stepLengths(points[-2:]) > 1e-12])
+            else:
+                distinct = np.concatenate([[True], _stepLengths(points) > 1e-12])
+        if not distinct.all():
             if corrections:                             # a removed repeat's correction goes to the point it repeats
                 kept = np.cumsum(distinct) - 1
                 corrections = {int(kept[k]): v for k, v in corrections.items()}
@@ -458,15 +487,36 @@ class _Prepared:
         self.i0, self.i1, self.w = i0, i1, w            # into samples.points
         self.corrections = corrections
         self.points = points
-        self.length = float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum()) if len(points) > 1 else 0.0
-        self.lo = self.points.min(axis=0) if len(points) else np.full(3, np.inf)
-        self.hi = self.points.max(axis=0) if len(points) else np.full(3, -np.inf)
+        self._box = None
         self._tree = None
+
+    @property
+    def length(self):
+        """The polyline's length (computed on first use)."""
+        if self._length is None:
+            self._length = float(_stepLengths(self.points).sum())
+        return self._length
+
+    @property
+    def lo(self):
+        """The bounding box's lower corner (computed on first use)."""
+        if self._box is None:
+            self._box = ((self.points.min(axis=0), self.points.max(axis=0)) if len(self.points)
+                         else (np.full(3, np.inf), np.full(3, -np.inf)))
+        return self._box[0]
+
+    @property
+    def hi(self):
+        self.lo
+        return self._box[1]
 
     @property
     def tree(self):
         if self._tree is None:
-            self._tree = cKDTree(self.points)
+            # sliding-midpoint splits, uncompacted nodes, larger leaves: for
+            # these polylines about half the time (build and queries) of the
+            # defaults, with the same nearest neighbours
+            self._tree = cKDTree(self.points, leafsize=32, balanced_tree=False, compact_nodes=False)
         return self._tree
 
     def jacAt(self, i: np.ndarray) -> np.ndarray:
@@ -1066,6 +1116,7 @@ class TreeClearance:
         found = []                                      # (c, p, view a, view b, i, j)
         for c, G in enumerate(self.bodyTransforms):
             full = []
+            first = len(views)                          # this configuration's views are first, first + 1, ...
             for k, obj in enumerate(self.objects):
                 samples = (_edgeInConfiguration(edgeBase[k], G[obj.body], n) if isinstance(obj, EdgeObject)
                            else _frameSamples(obj, origins, G, n))
@@ -1085,9 +1136,10 @@ class TreeClearance:
                 viewK.append(pairB[p])
             candidates = np.nonzero(measured)[0]
             if cutoff is not None:                      # bounding boxes, for all pairs at once
-                lo = np.array([views[v].lo for v in range(len(views))])
-                hi = np.array([views[v].hi for v in range(len(views))])
-                gap = np.linalg.norm(np.maximum(0, np.maximum(lo[va] - hi[vb], lo[vb] - hi[va])), axis=1)
+                lo = np.array([views[v].lo for v in range(first, len(views))])
+                hi = np.array([views[v].hi for v in range(first, len(views))])
+                a_, b_ = va - first, vb - first
+                gap = np.linalg.norm(np.maximum(0, np.maximum(lo[a_] - hi[b_], lo[b_] - hi[a_])), axis=1)
                 candidates = candidates[gap[candidates] <= upper[candidates]]
             for p in candidates:
                 ij = closestSamples(views[va[p]], views[vb[p]], upper[p])
