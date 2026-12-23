@@ -725,6 +725,8 @@ names).  Output `save/overnight/2026-12-23/psoFlat/` (psoFlat.md, psoFlat.png).
   seed1 and seed11 by under 1%), PSO on 3 (seed3 by 14%, seed5 and seed8 by
   1.8x and 2.3x, where every gradient-descent strategy ends in a poor
   local minimum).
+- The local-minima study's starts improve seed5 only to 39.175 (0.2%);
+  seed8 stays 63.327.
 - On seed8 the invalid two-stage result (27.32, gave up with tubes through
   each other) is within 1% of PSO's length: the length-only result lies
   near PSO's basin, and it is the collision-avoiding descent from the start
@@ -1006,6 +1008,31 @@ either tolerance, about the same lengths.  (The chords-at-margin-0 runs
 ran on a less loaded machine than the others, so their times are not
 comparable; part of their speed is real: with margin 0, two-stage succeeds
 where the old margin forced the slower search, seed115 19 s against 236 s.)
+
+## Local minima on seed5 and seed8 (`localMinimaStudy.py`, 2026-12-23; a study only)
+Do other starts reach PSO's basin (21.95 / 27.03)?  Starts: the tree's own
+variables plus Gaussian noise of standard deviation 1e-2, 3e-2, 1e-1 (run
+with 'adaptive'), and states along the full length-only descent at 0, 10,
+..., 100% (run with 'always' from that state; colliding states skipped).
+Output `save/overnight/2026-12-23/minima/` (minima.png, minima.md, trees/
+with `<label>_best.tree`).  The runs take 15-20 min each on a loaded
+machine, so by the morning of 2026-12-23 34 of the 70 had run (interleaved
+across tree and start kind; the script resumes where it stopped):
+
+| tree | perturbed 1e-2 | perturbed 3e-2 | perturbed 1e-1 | descent states |
+|---|---|---|---|---|
+| seed5 (PSO 21.95) | 6 runs, all 39.266 | 6, all 39.266 | 6: 39.175-39.266 | 0%: 39.266; 20, 30, 50, 80, 100% collide |
+| seed8 (PSO 27.03) | 5, all 63.327 | 5, all 63.327 | 5, all 63.327 | 0%: 63.327; 20, 30, 50, 80, 100% collide |
+
+- **No start came near PSO's basin** (none within 10%); all 34 runs are
+  valid and converged.  Perturbations up to 0.1 in q fall back into the
+  same minimum (seed5's best, 39.175 at noise 0.1, is 0.2% below it).
+- The descent offers almost no other starts: from 20% on, its states
+  collide on both trees (seed5 first collides at state 59 of 909).  So
+  local perturbation and restarting along the descent do not escape.
+  Reaching PSO's minimum presumably needs a global move (how PSO's trees
+  differ from these was not examined), such as the deferred PSO +
+  gradient-descent combination proposes.
 
 ## Where the time goes (`profileCollisionAvoidance.py`, 2026-12-23)
 `optimizeTreeLength` with 'adaptive' and 'always' on seed1_5joints,
