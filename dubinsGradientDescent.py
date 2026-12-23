@@ -542,6 +542,7 @@ def _budgetWarnings(budget: dict, spacing: float, r: float, flatEnds: bool, actu
 
 DEFAULT_MARGIN_RADII = 0.0        # optimizeTreeLength's default clearance margin, in units of r
 DEFAULT_FEASIBLE_WITHIN = 20      # outer steps a collision-avoiding run may take to become feasible
+DEFAULT_MAX_VIOLATION_RADII = 0.01   # optimizeTreeLength's default max_inequality_violation, in units of r
 
 
 def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollisions: bool = False,
@@ -578,9 +579,14 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
       FeasibleWithin(DEFAULT_FEASIBLE_WITHIN): a start that cannot be made
       collision-free (tubes passing through each other) is given up after 20
       outer steps instead of Patience's 200 (run.result.converged is False);
-    - max_inequality_violation defaults to r/2: a step that leaves two tubes
-      overlapping by more than half a radius is halved, so a step cannot
-      carry one tube through another.
+    - max_inequality_violation defaults to DEFAULT_MAX_VIOLATION_RADII r
+      (0.01 r): an outer step that leaves two tubes overlapping by more is
+      halved (up to 8 times).  This keeps a step from carrying one tube
+      through another, and from overshooting a curved contact: the step
+      keeps an active contact tangent to first order, and where the
+      clearance curves away along it (seed108: -0.036 r over a full step)
+      the inner loop's repair would give back the length the step gained,
+      stalling the run.  (r/2 before 2026-12-22.)
 
     start (with avoidCollisions): where the collision-avoiding run starts.
     - 'tree' (default): from the tree as given.
@@ -684,7 +690,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
         runClearance = clearance                    # the clearance the returned run optimized against
         constrained = dict(optimizeKwargs)
         constrained['inequality'] = inequality
-        constrained.setdefault('max_inequality_violation', tree.r / 2)
+        constrained.setdefault('max_inequality_violation', DEFAULT_MAX_VIOLATION_RADII * tree.r)
         constrained.setdefault('stopping', DEFAULT_STOPPING + (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),))
         attempts = []                               # (strategy, message, link length) of each run
         run = None

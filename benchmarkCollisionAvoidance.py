@@ -262,7 +262,7 @@ def main():
     parser.add_argument('--flat-ends', action='store_true')
     parser.add_argument('--max-violation', type=float, default=None,
                         help="max_inequality_violation for the collision-avoiding runs, in r "
-                             "(default: optimizeTreeLength's, r/2)")
+                             "(default: optimizeTreeLength's, 0.01)")
     args = parser.parse_args()
     plot(args) if args.plot else run(args)
 

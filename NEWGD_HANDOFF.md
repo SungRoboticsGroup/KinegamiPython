@@ -441,6 +441,9 @@ above).  21.7 min wall on 12 workers.
   by <= 2e-6.  Validity unchanged (all converged results valid, exact
   clearance >= -1.8e-4 r).  Total time: direct 0.87x, periodic 0.84x,
   two-stage and auto 1.00x.
+- Made the default (`DEFAULT_MAX_VIOLATION_RADII = 0.01`, user,
+  2026-12-22): well above inequality_tol (1e-4 r), so ordinary steps onto
+  a contact are not halved; each halving costs one clearance evaluation.
 
 ## Fragility (`fragilityCollisionAvoidance.py`, 2026-12-22)
 Direct runs with margins 0, 1e-4, 5e-4, 1e-3, 2e-3 r and four starts
@@ -688,12 +691,12 @@ Gradient-descent integration only; Kinegami's own known issues are in
   Two-stage and direct runs, and two-stage from the rebuilt tree or from
   the length-only state (`q_initial`), can end in different minima (seed1:
   20.533 vs 20.853; seed107: rebuilding escaped 18.36 for 13.95).
-- **Outer steps overshoot curved contacts** (seed108 direct and periodic
-  stall at 18.78; seed104 creeps): with max_inequality_violation r/2 a
-  step that cuts up to 0.5 r into a tube is kept and the inner loop undoes
-  its progress.  0.01 r fixes both on the benchmark at no cost (see
-  "seed108: the outer step overshoots a curved contact"); not yet the
-  default.
+- **Outer steps can overshoot curved contacts.**  With
+  max_inequality_violation r/2 a step that cut up to 0.5 r into a tube was
+  kept and the inner loop undid its progress (seed108 stalled at 18.78,
+  seed104 crept).  The default is now 0.01 r (see "seed108: the outer step
+  overshoots a curved contact"); overshoots below 0.01 r are still kept
+  and repaired, so a milder version of the creep remains possible.
 - **Results before 2026-12-22 used the old defaults.**  The benchmark has
   been rerun (`save/benchmark_margin0/`); the fragility, comparison and
   flat-end runs (`save/overnight/`)
@@ -720,9 +723,11 @@ Gradient-descent integration only; Kinegami's own known issues are in
 - **Evaluation cost** is mostly fixed per pair (k-d queries, preparing each
   object per configuration), so coarser sampling saves little; the error
   budget fixes the spacing at r/20 anyway.
-- **testUnrepairableStartGivesUp takes ~100 s** since straights are
+- **testUnrepairableStartGivesUp takes ~50 s** since straights are
   resampled as they grow (it gave up after 1 step in 4 s before, through
-  the divergence guard; now after 20 steps).
+  the divergence guard; then after 20 steps in ~100 s; with
+  max_inequality_violation 0.01 r, after 7 steps, again through the
+  divergence guard).
 - **Run records accumulate** under `save/runs/` (1-8 MB per call; the
   benchmark's 100 calls took 167 MB); nothing deletes old ones (the test
   scripts' temporary records are deleted at exit).
@@ -734,9 +739,8 @@ Gradient-descent integration only; Kinegami's own known issues are in
 In the order planned:
 1. **Rerun the comparison (and fragility) with the new defaults**, with
    recording on, and redo their summaries and plots (the benchmark is done:
-   `save/benchmark_margin0/`).  Decide whether max_inequality_violation
-   defaults to 0.01 r (fixes seed108 and speeds up seed104; see Known
-   issues).
+   `save/benchmark_margin0/`, and with max_inequality_violation 0.01 r,
+   now the default: `save/benchmark_maxviol0.01/`).
 2. **Default strategy:** decide from (1) whether `start='auto'` becomes the
    default (on the rerun benchmark: valid on 25/25, shortest within 0.01 on
    23, median 18 s, the cheapest collision-avoiding strategy), and
