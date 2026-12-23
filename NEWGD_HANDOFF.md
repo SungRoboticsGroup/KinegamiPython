@@ -659,6 +659,27 @@ runs converged and are valid (exact clearance >= -6.8e-5 r).
   passed a caller's `q_initial` to `optimize_tree` twice (fixed; see "Run
   records").
 
+### With `collisionCheck='adaptive'` and flat ends (2026-12-23)
+`fragilityCollisionAvoidance.py --collision-check adaptive` (same 36 jobs,
+current defaults: flat ends, margin 0; records beside the others in
+`save/fragility/`, plot `fragility_adaptive.png`; the earlier runs are
+plotted as `fragility_always.png`).  All 36 converged and are valid
+(no collisions, node condition error <= 9e-6, exact flat clearance >=
+-9.4e-5 r).
+- seed5: 39.266 at margins 0 and 1e-4 r and from all four perturbed
+  starts; 63.79 at 5e-4 r, but 39.71 and 39.63 at 1e-3 and 2e-3 r (with
+  'always' and round ends, all three gave 64-66).  Still bistable, but the
+  short minimum survives the larger margins.
+- seed3: 28.84 at every margin (28.84-28.85), but two of the four
+  perturbed starts end at 29.83: the only start sensitivity in this set.
+- seed11 20.80 and seed100 48.81-48.83 everywhere.
+- **Caveat:** the 'always' records are from before flat ends became the
+  default (seed5 40.106, the round-ended value), so the two plots differ in
+  end caps as well as strategy; a flat-ended 'always' rerun (into its own
+  folder, `--out`) would separate them.  Times are not comparable either
+  (adaptive ran beside 14 other processes): seed5 474-905 s, seed3
+  566-764 s.
+
 ## PSO on the comparison trees (`comparePSO.py`, 2026-12-22)
 optimizationFunctions.optimizeTree at its defaults (power 1, DFS outward,
 one pass per joint as parameterSweep.py, parallel), same trees and
