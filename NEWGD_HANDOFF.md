@@ -557,7 +557,41 @@ every gradient-descent strategy ends in a poor local minimum; gradient
 descent takes seconds to minutes on one core.  (seed1's PSO run overlapped
 the end of the flat-ends benchmark; times slightly affected.)
 
-## Flat end caps in optimization (2026-12-22, overnight)
+## Flat against round end caps on the current defaults (2026-12-22, evening)
+`benchmarkCollisionAvoidance.py --flat-ends` (`save/flatEnds/benchmark/`, 25
+trees) against the round benchmark (`save/benchmark_maxviol0.01/`), by
+`compareEndCaps.py` (`save/flatEnds/endCaps.md`, `endCaps.png`):
+
+| strategy | valid, round / flat | flat shorter, same, longer (0.01) | total length where both valid, round / flat | time, median (max) |
+|---|---|---|---|---|
+| two-stage | 22 / 23 | 12, 10, 0 | 487.23 / 465.53 | 1.36x (3.5x) |
+| direct | 25 / 25 | 14, 11, 0 | 670.82 / 661.79 | 1.97x (2.9x) |
+| periodic | 25 / 25 | 14, 11, 0 | 676.88 / 667.75 | 1.76x (2.3x) |
+| auto | 25 / 25 | 15, 10, 0 | 634.88 / 591.52 | 1.52x (3.5x) |
+
+- Valid: node condition error < 1e-4, no KinematicTree collision in any
+  configuration, and exact flat-ended clearance (on the rebuilt tree) above
+  -6e-4 r; the smallest was -1.5e-4 r.
+- Most of auto's 6.8% comes from three trees where round caps blocked the
+  better minimum: seed103 48.61 -> 31.47, seed101 32.29 -> 19.99, seed109
+  33.82 -> 27.17.  seed123's length-only result (9.91) is now accepted.
+- **Two-stage does not give up more often with flat ends:** flat on seed113
+  and seed124, round on those and seed103.  The many give-ups of the
+  overnight run came with its older settings (margin 1e-3 r, r/2 violation
+  limit, sparser sampling, the polyline flat clearance); which of them was
+  responsible was not separated.  Where both give up, the length-only start
+  has tubes passing through each other (clearances to -1.9 r).
+- Six comparison trees (`save/flatEnds/compare/`): direct, search and
+  periodic all valid; shortest valid result, round / flat: seed0 10.095 /
+  10.095, seed1 20.533 / 20.474, seed3 29.140 / 28.839, seed5 40.106 /
+  39.266, seed8 64.092 / 63.327, seed11 19.483 / 18.971.  Two-stage gives up
+  on seed3 with flat ends only, and on seed5 and seed8 with either.  Flat
+  ends do not escape the local minima PSO avoids (seed5, seed8).
+- The runs used the flat clearance as of commit 1ac3961c; the later change
+  (tips and end effectors as capsules) does not affect these trees.  Other
+  jobs shared the machine, so the times are approximate.
+
+## Flat end caps in optimization (2026-12-22, overnight; superseded by the section above)
 `benchmarkCollisionAvoidance.py --flat-ends` on the benchmark trees (24 of
 25 finished; `save/overnight/benchmarkFlat/summary.md`, `lengths.png`) and
 `compareCollisionAvoidance.py --flat-ends` on the six comparison trees
@@ -796,12 +830,11 @@ Gradient-descent integration only; Kinegami's own known issues are in
   and gradient descent ends at 10.24; seed101's two-stage was pushed from
   19.99 into a minimum at 32.3.  `start='auto'` also never returns the
   length-only result as it is, even when it passes KinematicTree's check.
-- **Flat end caps are not the default yet** (`flatEnds=True`).  Their
-  accuracy is settled (inside the error budget) and an evaluation costs 2x
-  the round one; what remains is judging them on whole optimization runs
-  with the current defaults.  KinematicTree's end-to-end exemption is not
-  modelled (conservative; it decided no result on 100 trees, see "Collision
-  avoidance").
+- **Flat end caps are not the default yet** (`flatEnds=True`), although the
+  evidence favours them ("Flat against round end caps on the current
+  defaults"): the choice is the user's.  Remaining limits: evaluation costs
+  2x the round one, and KinematicTree's end-to-end exemption is not modelled
+  (conservative; it decided no result on 100 trees).
 - **Evaluation cost** is mostly fixed per pair (k-d queries, preparing each
   object per configuration), so coarser sampling saves little; the error
   budget fixes the spacing at r/20 anyway.
@@ -827,9 +860,9 @@ In the order planned:
    23, median 18 s, the cheapest collision-avoiding strategy), and
    whether to return the length-only result when it already passes
    KinematicTree's check (cheap: one detectCollisions per configuration).
-3. **Flat end caps:** rerun the benchmark with them on the current defaults
-   (`save/flatEnds/benchmark/`), see whether two-stage still gives up more
-   often, then decide the default.
+3. **Flat end caps:** decide whether `flatEnds=True` becomes the default
+   (recommended: never longer than round on the 25 benchmark trees, 6.8%
+   shorter in total with `start='auto'`, always valid, 1.5x the time).
 4. **Many more trees** (larger and more varied benchmarks) to understand
    where gradient descent does well and badly.
 5. **PSO with gradient descent:** deferred (user, 2026-12-22) until (1)-(4).
