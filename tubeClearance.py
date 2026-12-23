@@ -216,6 +216,8 @@ class _Samples:
     rotation: Optional[np.ndarray] = None  # and the rotation taking it to this configuration
     distinct: Optional[np.ndarray] = None  # per point: not a repeat of the one before (set by _Prepared)
     monotonic: Optional[bool] = None       # param nondecreasing (set by _Prepared)
+    vertices: Optional[np.ndarray] = None  # for a frame object: its vertices (V, 3)
+    vertexJacobians: Optional[np.ndarray] = None  # and their dp/dq (V, 3, n)
 
 
 @dataclass
@@ -310,7 +312,8 @@ def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
     seg = np.linalg.norm(np.diff(vpts, axis=0), axis=1)
     total = seg.sum()
     if total <= 0:
-        return _Samples(vpts[:1], np.zeros(1), lambda idx: vjac[np.zeros(len(idx), dtype=int)])
+        return _Samples(vpts[:1], np.zeros(1), lambda idx: vjac[np.zeros(len(idx), dtype=int)],
+                        vertices=vpts, vertexJacobians=vjac)
     vfrac = np.concatenate([[0], np.cumsum(seg)]) / total
     fractions = np.linspace(0, 1, obj.samples)
     # linear interpolation of points (and derivatives) between the vertices
@@ -324,7 +327,7 @@ def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
         idx = np.asarray(idx)
         w = t[idx][:, None, None]
         return (1 - w) * vjac[vi[idx]] + w * vjac[vi[idx] + 1]
-    return _Samples(points, fractions, jacAt)
+    return _Samples(points, fractions, jacAt, vertices=vpts, vertexJacobians=vjac)
 
 
 @dataclass
@@ -343,7 +346,8 @@ class _Pieces:
 
     def moved(self, g: np.ndarray) -> "_Pieces":
         R, t = g[:3, :3], g[:3, 3]
-        return replace(self, pieces=[replace(p, origin=R @ p.origin + t, e1=R @ p.e1, e2=R @ p.e2) for p in self.pieces])
+        return _Pieces([Piece(R @ p.origin + t, R @ p.e1, R @ p.e2, p.radius, p.length) for p in self.pieces],
+                       self.index, self.params, self.ends)
 
     def arcLength(self, u: float):
         """The arc length at parameter u, and its derivative d(arc)/du (0 at or
@@ -388,18 +392,22 @@ def _edgePieces(obj: EdgeObject, base: _EdgeBase) -> _Pieces:
     return out
 
 
-def _framePieces(obj: FrameObject, origins: dict, G: dict) -> _Pieces:
-    """A frame object's segments in one configuration."""
-    vertices = np.array([sum(w * (G[body][:3, :3] @ origins[(node, which)][0] + G[body][:3, 3])
-                             for w, node, which, body in terms) for terms in obj.vertices])
-    lengths = np.linalg.norm(np.diff(vertices, axis=0), axis=1)
+def _framePieces(obj: FrameObject, origins: dict, G: dict, vertices: Optional[np.ndarray] = None) -> _Pieces:
+    """A frame object's segments in one configuration (vertices: if given,
+    its vertices there, as _frameSamples computes them)."""
+    if vertices is None:
+        vertices = np.array([sum(w * (G[body][:3, :3] @ origins[(node, which)][0] + G[body][:3, 3])
+                                 for w, node, which, body in terms) for terms in obj.vertices])
+    lengths = _stepLengths(vertices)
     at = np.concatenate([[0], np.cumsum(lengths)]) / max(lengths.sum(), 1e-300)
     out = _Pieces([], [], [])
     for i, L in enumerate(lengths):
         if L > 1e-12:
             t = (vertices[i + 1] - vertices[i]) / L
-            e1 = np.cross(t, np.eye(3)[np.argmin(np.abs(t))])
-            out.pieces.append(Piece(vertices[i], e1 / np.linalg.norm(e1), t, 0.0, float(L)))
+            b = np.zeros(3)
+            b[np.argmin(np.abs(t))] = 1.0
+            e1 = np.array([t[1] * b[2] - t[2] * b[1], t[2] * b[0] - t[0] * b[2], t[0] * b[1] - t[1] * b[0]])
+            out.pieces.append(Piece(vertices[i], e1 / np.sqrt(e1.dot(e1)), t, 0.0, float(L)))
             out.index.append(i)
             out.params.append((at[i], at[i + 1]))
     return out
@@ -764,7 +772,7 @@ class TreeClearance:
         return largest
 
     def _flatValues(self, n, views, viewC, viewK, frames, edgeBase, origins, windowed, window, radius, rows, closest,
-                    round_):
+                    round_, frameSamples=None):
         """Phase 2b of evaluate: the pairs whose flat-ended clearance exceeds
         the round one, as (rows f, clearance, points on a and b, gradient,
         whether the point on a is the center-line one).
@@ -801,7 +809,7 @@ class TreeClearance:
         K = len(self.objects)
         keys, inverse = np.unique(np.concatenate([kRound + K * c, kFlat + K * c]), return_inverse=True)
         tx, ty = inverse[:len(f)], inverse[len(f):]
-        configured = self._configuredPieces(keys, edgeBase, origins)
+        configured = self._configuredPieces(keys, edgeBase, origins, frameSamples)
         tubes = Tubes([shape.pieces for shape in configured], radius[keys % K])
         total = tubes.S[np.arange(len(keys)), -1]
         lo, hi = np.zeros(len(f)), total[tx].copy()
@@ -830,7 +838,7 @@ class TreeClearance:
                 for j, i in enumerate(win)]
         jobs += [(int(kFlat[i]), int(c[i]), configured[ty[i]], int(closest_.kind[j]), int(closest_.piece[j]),
                   float(closest_.fraction[j]), closest_.z[j]) for j, i in enumerate(win)]
-        J = self._materialJacobians(jobs, n, frames, edgeBase, origins)
+        J = self._materialJacobians(jobs, n, frames, edgeBase, origins, frameSamples)
         Jx, Jz = J[:len(win)], J[len(win):]
         for j, i in enumerate(win):                     # a cut end moves along the center line with q
             for end, cut in enumerate((lo[i], hi[i])):
@@ -840,9 +848,10 @@ class TreeClearance:
         onB = flatIsB[win][:, None]
         return f[win], value[win], np.where(onB, X, closest_.z), np.where(onB, closest_.z, X), gradient, flatIsB[win]
 
-    def _configuredPieces(self, keys, edgeBase, origins) -> list:
+    def _configuredPieces(self, keys, edgeBase, origins, frameSamples=None) -> list:
         """The _Pieces of objects in configurations: keys are object +
-        (number of objects) * configuration."""
+        (number of objects) * configuration.  frameSamples: optional, (object,
+        configuration) -> the frame object's _Samples (for its vertices)."""
         K, shapes, out = len(self.objects), {}, []
         for key in keys:
             k, c = int(key % K), int(key // K)
@@ -851,7 +860,9 @@ class TreeClearance:
                     shapes[k] = _edgePieces(self.objects[k], edgeBase[k])
                 out.append(shapes[k].moved(self.bodyTransforms[c][self.objects[k].body]))
             else:
-                out.append(_framePieces(self.objects[k], origins, self.bodyTransforms[c]))
+                samples = frameSamples.get((k, c)) if frameSamples else None
+                out.append(_framePieces(self.objects[k], origins, self.bodyTransforms[c],
+                                        None if samples is None else samples.vertices))
         return out
 
     @staticmethod
@@ -866,7 +877,8 @@ class TreeClearance:
                 out[end] = arc, None if dw is None else rate * dw[c, p]
         return out
 
-    def _trueValues(self, n, frames, edgeBase, origins, windowed, window, radius, rows, m, dm, points, centerIsB):
+    def _trueValues(self, n, frames, edgeBase, origins, windowed, window, radius, rows, m, dm, points, centerIsB,
+                    frameSamples=None):
         """Phase 4 of evaluate (trueDistance): the pairs whose value changes,
         as (rows f, clearance, points on a and b, gradient).  m, dm: the
         clearances so far and their gradients; points: their closest points on
@@ -884,7 +896,7 @@ class TreeClearance:
         K, F = len(self.objects), len(f)
         # every object needed, whole, then the cut ones (b's kept stretch, round where cut)
         keys, inverse = np.unique(np.concatenate([ka[f] + K * c, kb[f] + K * c]), return_inverse=True)
-        shapes = self._configuredPieces(keys, edgeBase, origins)
+        shapes = self._configuredPieces(keys, edgeBase, origins, frameSamples)
         chains, radii, roundEnds = [shape.pieces for shape in shapes], list(radius[keys % K]), [(False, False)] * len(keys)
         shapeOf = list(range(len(keys)))
         source = [(range(len(chain)), [0.0] * len(chain)) for chain in chains]   # per piece: its whole piece, and start
@@ -943,7 +955,7 @@ class TreeClearance:
         features = self._nearestSurfaces(tubes, tx, ty, X, D, piece, along, closest, ball,
                                          np.where(D < -0.1 * r[search], 1e-4, 1e-5) * r[search])
         jobs += [job(ty[j], search[j], int(z.kind[j]), z.piece[j], z.fraction[j], z.z[j]) for j, z, _ in features]
-        J = self._materialJacobians(jobs, n, frames, edgeBase, origins)
+        J = self._materialJacobians(jobs, n, frames, edgeBase, origins, frameSamples)
         Jx = J[:S]
         for j, i in enumerate(search):                  # the ball on a cut end moves with the cut
             if ball[j]:
@@ -1006,14 +1018,19 @@ class TreeClearance:
             out += [(j, z, w / weights.sum()) for z, w in zip(active, weights) if w > 0]
         return out
 
-    def _materialJacobians(self, jobs, n, frames, edgeBase, origins):
+    def _materialJacobians(self, jobs, n, frames, edgeBase, origins, frameSamples=None):
         """dp/dq (len(jobs), 3, n) of points of tubes of pieces.  Each job is
         (object, configuration, its _Pieces, kind, piece, fraction, point): on
         a center line (SIDE) the point at a fixed fraction of its piece, on
         the side itself (SURFACE) a point rigid with the cross section there;
-        on a disc or a bend's ball, a point rigid with that end of the piece."""
+        on a disc or a bend's ball, a point rigid with that end of the piece.
+        frameSamples: optional, (object, configuration) -> the frame object's
+        _Samples, whose vertex Jacobians are then reused.  The points rigid
+        with a node frame are grouped by frame (one spatialPointJacobian call
+        each); each term is still added in order, so the sums are unchanged."""
         out = np.zeros((len(jobs), 3, n))
         groups = {}
+        terms = []                                      # (row, scale, rotation, frame key, world point)
         for row, (k, c, shape, kind, piece, fraction, point) in enumerate(jobs):
             obj, G = self.objects[k], self.bodyTransforms[c]
             if isinstance(obj, EdgeObject):
@@ -1025,7 +1042,12 @@ class TreeClearance:
                 after = shape.ends[piece][int(fraction > 0.5)] if rigid else joint
                 groups.setdefault((k, after, rigid), []).append((row, g[:3, :3], g[:3, :3].T @ (point - g[:3, 3]), fraction))
             elif kind == SIDE:
-                a, b = (self._vertexJacobian(obj.vertices[shape.index[piece] + e], G, origins, n) for e in (0, 1))
+                samples = frameSamples.get((k, c)) if frameSamples else None
+                i = shape.index[piece]
+                if samples is not None:                 # as _vertexJacobian computes them
+                    a, b = samples.vertexJacobians[i], samples.vertexJacobians[i + 1]
+                else:
+                    a, b = (self._vertexJacobian(obj.vertices[i + e], G, origins, n) for e in (0, 1))
                 out[row] = (1 - fraction) * a + fraction * b
             else:
                 ends = ((0, 1 - fraction), (1, fraction)) if kind == SURFACE else ((int(fraction > 0.5), 1.0),)
@@ -1033,8 +1055,23 @@ class TreeClearance:
                     for weight, node, which, body in obj.vertices[shape.index[piece] + end] if share else ():
                         g, attached = G[body], frames[node][which]
                         world = g[:3, :3].T @ (point - g[:3, 3])
-                        _, Jw = attached.pointsAndJacobian(attached.T[:3, :3].T @ (world - attached.T[:3, 3]), n)
-                        out[row] += share * weight * (g[:3, :3] @ Jw[0])
+                        local = np.atleast_2d(attached.T[:3, :3].T @ (world - attached.T[:3, 3]))
+                        # (as _Attached.pointsAndJacobian maps it back)
+                        terms.append((row, share * weight, g[:3, :3], (node, which),
+                                      (local @ attached.T[:3, :3].T + attached.T[:3, 3])[0]))
+        if terms:
+            byFrame = {}
+            for t, term in enumerate(terms):
+                byFrame.setdefault(term[3], []).append(t)
+            Jt = np.zeros((len(terms), 3, n))
+            for (node, which), members in byFrame.items():
+                attached = frames[node][which]
+                if attached.chain is not None and attached.nJoints:
+                    world = np.array([terms[t][4] for t in members])
+                    Jt[np.ix_(members, range(3), attached.cols)] = spatialPointJacobian(
+                        attached.chain, attached.fk, attached.nJoints, world)
+            for t, (row, scale, R, _, _) in enumerate(terms):
+                out[row] += scale * (R @ Jt[t])
         for (k, joint, rigid), members in groups.items():
             base = edgeBase[k]
             row, R, points, fraction = (np.array(col) for col in zip(*members))
@@ -1113,13 +1150,16 @@ class TreeClearance:
         # view of b for each windowed pair), and find each pair's closest
         # samples.  views: every prepared view, of every configuration.
         views, viewC, viewK = [], [], []
+        frameSamples = {}                               # (object, configuration) -> a frame object's _Samples
         found = []                                      # (c, p, view a, view b, i, j)
         for c, G in enumerate(self.bodyTransforms):
             full = []
             first = len(views)                          # this configuration's views are first, first + 1, ...
             for k, obj in enumerate(self.objects):
-                samples = (_edgeInConfiguration(edgeBase[k], G[obj.body], n) if isinstance(obj, EdgeObject)
-                           else _frameSamples(obj, origins, G, n))
+                if isinstance(obj, EdgeObject):
+                    samples = _edgeInConfiguration(edgeBase[k], G[obj.body], n)
+                else:
+                    samples = frameSamples[(k, c)] = _frameSamples(obj, origins, G, n)
                 full.append(len(views))
                 views.append(_Prepared(samples))
                 viewC.append(c)
@@ -1182,7 +1222,8 @@ class TreeClearance:
         if self.flatEnds:
             flatRows, value, xA, xB, flatGradient, centerIsA = self._flatValues(
                 n, views, viewC, viewK, frames, edgeBase, origins, windowed, (winLo, winHi, dLo, dHi), radius,
-                (fc, fp, fva, fvb, pairA[fp], pairB[fp]), (ia, ib, s, t, pa, pb), clearance[fc, fp])
+                (fc, fp, fva, fvb, pairA[fp], pairB[fp]), (ia, ib, s, t, pa, pb), clearance[fc, fp],
+                frameSamples)
             clearance[fc[flatRows], fp[flatRows]] = value
             pointsA[fc[flatRows], fp[flatRows]], pointsB[fc[flatRows], fp[flatRows]] = xA, xB
             centerIsB[flatRows] = ~centerIsA
@@ -1232,7 +1273,8 @@ class TreeClearance:
         if self.trueDistance:
             trueRows, value, xA, xB, trueGradient = self._trueValues(
                 n, frames, edgeBase, origins, windowed, (winLo, winHi, dLo, dHi), radius, (fc, fp, pairA[fp], pairB[fp]),
-                clearance[fc, fp], gradient[fc, fp], (pointsA[fc, fp], pointsB[fc, fp]), centerIsB)
+                clearance[fc, fp], gradient[fc, fp], (pointsA[fc, fp], pointsB[fc, fp]), centerIsB,
+                frameSamples)
             at = fc[trueRows], fp[trueRows]
             clearance[at], gradient[at], pointsA[at], pointsB[at] = value, trueGradient, xA, xB
         return ClearanceResult(clearance, gradient, pointsA, pointsB)

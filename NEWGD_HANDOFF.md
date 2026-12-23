@@ -1132,8 +1132,9 @@ profile.md, `<label>_<check>.prof`: `python -m pstats` or snakeviz).
   since its run from the found state dominates.
 
 ## Clearance speed-ups (`timeClearance.py`, 2026-12-23)
-`TreeClearance.evaluate` is 1.16-1.78x faster, with **bitwise identical
-clearances and gradients**: on 120 recorded states of the profile runs
+`TreeClearance.evaluate` is 1.16-1.78x faster (first commit; 1.19-1.89x
+with the second, below), with **bitwise identical clearances and
+gradients**: on 120 recorded states of the profile runs
 (seed1_5joints, seed5_6joints, chain302_6joints, 40 each) and 36 of the
 benchmark's largest (seed209_10joints, seed201_9joints, chain309_8joints,
 12 each), all from `collisionCheck='always'` runs, evaluated as the
@@ -1192,12 +1193,37 @@ Measured and not done:
   call, ~200 calls per evaluation: at most 3% (and `distance_upper_bound`
   must be a scalar, so pairs would be grouped by bound).
 
-Where the time goes now (seed5, ~190 ms per evaluation, wall-clock
-wrappers): the flat-end values 70 ms (the center-line search 37, of which
-`Tubes.at` 12; the material Jacobians 17; configuring the pieces 10), the
-k-d queries and builds 45 ms, `_Prepared` 20 ms, frame and edge samples 15
-ms.  What remains is mostly Python loops over jobs and pairs
-(`_materialJacobians`, `_configuredPieces`) and inherent k-d work.
+Then (second commit) **the loops in `_materialJacobians` and
+`_configuredPieces`**, again bitwise identical on all six cases: 13-22 ms
+per evaluation before, 9-12 after (in-process timings of the two methods),
+so 1.02-1.09x on the whole evaluation (median per case, measured with
+`--parallel`); 1.19-1.89x over the start in all.
+- A frame object's vertex positions and vertex Jacobians, computed in
+  phase 1 (`_frameSamples`, now kept on its `_Samples`), are reused by
+  `_framePieces` and by the SIDE jobs of `_materialJacobians` instead of
+  being recomputed (the same arithmetic, so the same values).
+- Disc, ball and surface points on frame objects were one
+  `spatialPointJacobian` call per vertex term (~170 per evaluation, one
+  point each); they are now grouped by the node frame they are rigid with,
+  one call per frame.  Each term's rotation and sum are still done one at a
+  time, in the old order, to keep the sums identical.
+- `_Pieces.moved` builds Pieces directly (no `dataclasses.replace`);
+  `_framePieces` takes its cross product and norm without `np.cross` and
+  `np.linalg.norm`'s overhead (same formulas).
+- What is left in them is the per-job and per-term Python (small 3x3
+  products); batching those would change the rounding.
+
+Timing note: alternating old and new runs on this machine (13-15 other
+processes) gave per-round ratios from 0.7 to 1.9 for this ~5% change;
+`timeClearance.py --parallel` runs both versions of a round at the same
+time, and its rounds agreed within a few percent.
+
+Where the time goes now (seed5, ~180 ms per evaluation, wall-clock
+wrappers): the flat-end values about 55 ms (the center-line search 37, of
+which `Tubes.at` 12; the material Jacobians 6; configuring the pieces 3),
+the k-d queries and builds 45 ms, `_Prepared` 20 ms, frame and edge
+samples 15 ms.  The largest remaining items are inherent k-d work and the
+center-line search.
 
 ## Known issues
 Gradient-descent integration only; Kinegami's own known issues are in
@@ -1235,7 +1261,7 @@ Gradient-descent integration only; Kinegami's own known issues are in
 - **Evaluation cost** is mostly fixed per pair (k-d queries, preparing each
   object per configuration, the flat-end values), so coarser sampling saves
   little; the error budget fixes the spacing at r/20 anyway.  (Now
-  1.16-1.78x lower: "Clearance speed-ups".)
+  1.19-1.89x lower: "Clearance speed-ups".)
 - **testUnrepairableStartGivesUp takes ~50 s** since straights are
   resampled as they grow (it gave up after 1 step in 4 s before, through
   the divergence guard; then after 20 steps in ~100 s; with
@@ -1285,9 +1311,9 @@ In the order planned:
    PSO to try to escape to a lower one.
 6. **NewGD:** merge `inequality-constraints` into NewGD's `main` (after
    review; both branches are pushed).
-7. Smaller items: per-pair evaluation cost (1.16-1.78x lower,
-   "Clearance speed-ups"; next would be the Python loops in
-   `_materialJacobians` and `_configuredPieces`).  (Done: checking collisions
+7. Smaller items: per-pair evaluation cost (1.19-1.89x lower,
+   "Clearance speed-ups"; what is left is mostly k-d work and the flat-end
+   center-line search).  (Done: checking collisions
    during the length-only run, `collisionCheck='adaptive'`; pruning run
    records, `pruneRuns.py`.)  The periodic schedule's "unguarded steps"
    turned out to be stretches of states missing the node conditions, which

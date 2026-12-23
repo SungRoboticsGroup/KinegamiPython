@@ -16,7 +16,9 @@ as the optimizer does (cutoff margin + 2r, flat ends).
 --compare runs each version in its own subprocess (REV's tubeClearance.py and
 flatEndDistance.py come first on the path; -P keeps this directory from
 coming before them), ROUNDS times alternately, and
-reports CPU time (process_time) per evaluation.  The output deviations are
+reports CPU time (process_time) per evaluation.  On a busy machine add
+--parallel: each round then runs both at the same time, so they share its
+load (alternating runs can see loads differing by 2x).  The output deviations are
 the largest absolute differences in clearance and gradient over the pairs
 measured by both versions, and the pairs measured by only one."""
 import argparse
@@ -28,6 +30,7 @@ import sys
 import tempfile
 import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -124,6 +127,7 @@ def main():
     ap.add_argument('--compare', metavar='REV')
     ap.add_argument('--rounds', type=int, default=3)
     ap.add_argument('--repeat', type=int, default=1)
+    ap.add_argument('--parallel', action='store_true', help='run the two versions of each round at the same time')
     ap.add_argument('--name', help='label of this checkout in timings.json (default: git describe)')
     ap.add_argument('--plot', action='store_true')
     ap.add_argument('--worker', metavar='NPZ')
@@ -141,8 +145,13 @@ def main():
         reference = dict(np.load(os.path.join(OUT, 'reference.npz')))
         old, new = {k: [] for k in CASES}, {k: [] for k in CASES}
         for r in range(args.rounds):
-            for which, rev in (('old', args.compare), ('new', None)) if r % 2 == 0 else (('new', None), ('old', args.compare)):
-                data = runVersion(rev, args.repeat)
+            order = (('old', args.compare), ('new', None)) if r % 2 == 0 else (('new', None), ('old', args.compare))
+            if args.parallel:                           # both at once: the same load for each
+                with ThreadPoolExecutor(2) as pool:
+                    results = list(pool.map(lambda job: (job[0], runVersion(job[1], args.repeat)), order))
+            else:
+                results = [(which, runVersion(rev, args.repeat)) for which, rev in order]
+            for which, data in results:
                 for label in CASES:
                     (old if which == 'old' else new)[label].append(float(data[label + '_seconds']))
                 if which == 'new':
@@ -167,37 +176,44 @@ def main():
 
 
 def plot():
-    """timings.png: per case, the start's time per evaluate and each saved
-    version's, the latter as its median ratio to the start (measured in the
-    same, interleaved rounds) times the start's median in the last
-    comparison, since the machine's load varied between comparisons."""
+    """timings.png: per case, each saved version's speedup over the first
+    one's base (the median over rounds of old / new, measured interleaved;
+    a version compared against a later base is chained through the last
+    version compared against the first base).  Speedups, not times, since
+    the machine's load varied between comparisons."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     saved = json.load(open(os.path.join(OUT, 'timings.json')))
     names = list(saved)
+    first = saved[names[0]]['against']
+
+    def speedup(name, label):
+        row = saved[name]['rows'].get(label)
+        if row is None:
+            return None
+        s = float(np.median(np.array(row['oldAll']) / np.array(row['newAll'])))
+        if saved[name]['against'] != first:          # chain through the latest version on the first base
+            base = [m for m in names if saved[m]['against'] == first and label in saved[m]['rows']]
+            s = s * speedup(base[-1], label) if base else None
+        return s
     labels = [label for label in CASES if any(label in saved[n]['rows'] for n in names)]
-    last = saved[names[-1]]['rows']
-    base = [last[label]['old'] * 1e3 for label in labels]
     fig, ax = plt.subplots(figsize=(11, 4.5))
-    width = 0.8 / (len(names) + 1)
+    width = 0.8 / len(names)
     x = np.arange(len(labels))
-    ax.bar(x, base, width, label=f"{saved[names[-1]]['against']} (start)", color='0.6')
     for i, name in enumerate(names):
-        rows = saved[name]['rows']
-        have = [j for j, label in enumerate(labels) if label in rows]
-        ratio = [np.median(np.array(rows[labels[j]]['newAll']) / np.array(rows[labels[j]]['oldAll'])) for j in have]
-        values = [r * base[j] for r, j in zip(ratio, have)]
-        bars = ax.bar(x[have] + (i + 1) * width, values, width, label=name)
-        for bar, r in zip(bars, ratio):
-            ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(), f'{1 / r:.2f}x', ha='center', va='bottom',
-                    fontsize=7)
-    ax.set_xticks(x + width * len(names) / 2)
+        have = [(j, speedup(name, label)) for j, label in enumerate(labels)]
+        have = [(j, s) for j, s in have if s is not None]
+        bars = ax.bar(x[[j for j, _ in have]] + i * width, [s for _, s in have], width,
+                      label=name + ('' if saved[name]['against'] == first else f" (chained via {saved[name]['against']})"))
+        for bar, (_, s) in zip(bars, have):
+            ax.text(bar.get_x() + bar.get_width() / 2, s, f'{s:.2f}', ha='center', va='bottom', fontsize=7)
+    ax.axhline(1, color='0.5', lw=0.8)
+    ax.set_xticks(x + width * (len(names) - 1) / 2)
     ax.set_xticklabels([label + ('' if label in TIMED else '\n(12 states)') for label in labels], fontsize=8)
-    ax.set_ylabel('CPU ms per evaluate')
-    ax.set_title('TreeClearance.evaluate on recorded states (flat ends, cutoff margin + 2r); '
-                 'labels: speedup over the start')
-    ax.legend(fontsize=8)
+    ax.set_ylabel(f'speedup over {first}')
+    ax.set_title('TreeClearance.evaluate on recorded states (flat ends, cutoff margin + 2r), CPU time')
+    ax.legend(fontsize=8, loc='upper left')
     fig.tight_layout()
     fig.savefig(os.path.join(OUT, 'timings.png'), dpi=120)
     print(os.path.join(OUT, 'timings.png'))
