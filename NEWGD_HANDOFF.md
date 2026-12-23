@@ -628,6 +628,34 @@ every gradient-descent strategy ends in a poor local minimum; gradient
 descent takes seconds to minutes on one core.  (seed1's PSO run overlapped
 the end of the flat-ends benchmark; times slightly affected.)
 
+### PSO against gradient descent, both with flat ends (`comparePSOFlat.py`, 2026-12-23)
+The same saved trees measured alike (no new optimization): link length,
+detectCollisions in every configuration, and the exact flat-ended clearance
+(`test_tubeClearance.smallestFlatClearances`); gradient descent's results are
+the flat-ended ones of `save/flatEnds/compare/` (strategies by their current
+names).  Output `save/overnight/2026-12-23/psoFlat/` (psoFlat.md, psoFlat.png).
+
+| tree | PSO links | PSO flat clearance | GD best valid (strategy) | GD flat clearance | GD / PSO |
+|---|---|---|---|---|---|
+| seed0, 4 joints | 15.609 | 8.1e-01 | **10.095** (binary, adaptive) | -9.3e-06 | 0.65 |
+| seed1, 5 joints | 20.545 | -7.7e-05 | **20.474** (twoStage) | -6.2e-06 | 1.00 |
+| seed3, 7 joints | **25.328** | 2.6e-02 | 28.839 (binary, adaptive) | -1.0e-06 | 1.14 |
+| seed11, 6 joints | 19.096 | 2.9e-02 | **18.971** (twoStage) | 9.5e-06 | 0.99 |
+| seed5, 6 joints | **21.949** | 4.1e-02 | 39.266 (all three) | -3.0e-05 | 1.79 |
+| seed8, 7 joints | **27.029** | 1.9e-03 | 63.327 (all three) | -1.0e-04 | 2.34 |
+
+- All six PSO trees are valid by the flat measure too (their negative
+  round-ended clearances were round-cap overlaps only); seed1's touches
+  (-7.7e-5 r, within the 6e-4 r tolerance).
+- With flat ends, gradient descent is shorter on 3 of 6 (seed0 clearly,
+  seed1 and seed11 by under 1%), PSO on 3 (seed3 by 14%, seed5 and seed8 by
+  1.8x and 2.3x, where every gradient-descent strategy ends in a poor
+  local minimum).
+- On seed8 the invalid two-stage result (27.32, gave up with tubes through
+  each other) is within 1% of PSO's length: the length-only result lies
+  near PSO's basin, and it is the collision-avoiding descent from the start
+  that ends far from it.
+
 ## Flat against round end caps on the current defaults (2026-12-22, evening)
 `benchmarkCollisionAvoidance.py --flat-ends` (`save/flatEnds/benchmark/`, 25
 trees) against the round benchmark (`save/benchmark_maxviol0.01/`), by
