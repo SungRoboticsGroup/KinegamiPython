@@ -1007,6 +1007,44 @@ ran on a less loaded machine than the others, so their times are not
 comparable; part of their speed is real: with margin 0, two-stage succeeds
 where the old margin forced the slower search, seed115 19 s against 236 s.)
 
+## Where the time goes (`profileCollisionAvoidance.py`, 2026-12-23)
+`optimizeTreeLength` with 'adaptive' and 'always' on seed1_5joints,
+seed5_6joints and chain302_6joints (4 configurations, recording on), each
+run under a stack sampler (shares per category) and again under cProfile
+(`.prof` files).  Output `save/overnight/2026-12-23/profile/` (profile.png,
+profile.md, `<label>_<check>.prof`: `python -m pstats` or snakeviz).
+
+| run | wall (s) | clearance | clearance Jacobians | inner loop | projection | schedule | recording | verifyFinal |
+|---|---|---|---|---|---|---|---|---|
+| seed1 adaptive | 398 | 80% | 14% | 4% | 0% | 1% | 0% | 1% |
+| seed1 always | 416 | 82% | 13% | 3% | 0% | - | 0% | 0% |
+| seed5 adaptive | 1186 | 88% | 8% | 2% | 0% | 1% | 0% | 0% |
+| seed5 always | 1213 | 90% | 8% | 2% | 0% | - | 0% | 0% |
+| chain302 adaptive | 698 | 74% | 11% | 6% | 2% | 6% | 0% | 1% |
+| chain302 always | 866 | 82% | 12% | 4% | 1% | - | 0% | 1% |
+
+- **The clearance is the cost**: 74-90% of wall time, its Jacobians another
+  8-14%.  NewGD itself (inner loop and projected step with its QR/SVD) is
+  3-8%; recording under 0.1%; the adaptive schedule's checks 1% on trees,
+  6% on the chain.
+- Inside `TreeClearance.evaluate` (cProfile, cumulative, share of evaluate):
+  the flat-end values (`_flatValues`) 35-47%, of which the exact flat-end
+  distance (`flatEndDistance.distance`, ~2 ms a call in Python) 12-19%;
+  the per-pair k-d queries (`closestSamples`) 17-28%; building the per-pair
+  views (`_Prepared.__init__`, about 170 per evaluation on seed5) 16-20%,
+  and their k-d trees 5-8%; the material Jacobians 7-13%; edge and frame
+  samples 6-10%; forward kinematics 1-3%.
+- Worth speeding up, in that order (no code changed): build each object's
+  view and k-d tree once per configuration and evaluation rather than once
+  per pair (an object appears in many pairs); vectorize the flat-end
+  distance across pairs; batch the k-d queries.  NewGD's linear algebra is
+  not worth touching.
+- Times are approximate: the machine ran 20-21 single-threaded processes.
+  The sampler adds about 30% (seed1 'always' took 318 s plain, 416 s
+  sampled, same load); cProfile about as much (its runs took 0.95-1.1x the
+  sampled ones).  'adaptive' costs about what 'always' does on these trees,
+  since its run from the found state dominates.
+
 ## Known issues
 Gradient-descent integration only; Kinegami's own known issues are in
 `KNOWN_ISSUES.md`.
