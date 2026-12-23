@@ -207,11 +207,11 @@ def runCase(kind, seed, n, out):
                 'record')})
             return avoided[index]
 
-        for name, m in methods.items():
+        for method, m in methods.items():           # (not `name`: avoid() saves under it)
             q = m.pop('_q')
             m['agrees'] = m['index'] == truthIndex
             if not m['agrees']:
-                m['avoided'] = avoid(m['index'], q, name)['links']
+                m['avoided'] = avoid(m['index'], q, method)['links']
                 truthQ = None if truthIndex is None else np.array(r.q_history[truthIndex])
                 m['truthAvoided'] = avoid(truthIndex, truthQ, 'N1')['links']
         record['methods'] = methods
@@ -279,6 +279,24 @@ def unguardedCase(kind, seed, n, out):
     except Exception:
         record['error'] = traceback.format_exc()
     return record
+
+
+def rebuildTrees(args):
+    """--rebuild-trees: the collision-avoiding results as trees,
+    DIR/trees/<label>_from<state>.tree, rebuilt from their run records
+    (runs before 2026-12-23 04:30 saved them under the wrong name)."""
+    from dubinsGradientDescent import fromPathTree
+    from runRecord import loadRun
+    with open(os.path.join(args.out, 'results.jsonl')) as f:
+        records = [r for r in map(json.loads, f) if 'error' not in r]
+    for r in records:
+        for a in r.get('avoided', []):
+            stage = loadRun(a['record']).stages['always']
+            tree = fromPathTree(stage.startTree, stage.run().tree_after)
+            path = os.path.join(args.out, 'trees', f"{r['label']}_from{a['index']}.tree")
+            tree.save(path, saveDir=False)
+            links = sum(link.path.length for link in tree.Links[1:] if link is not None)
+            print(f"{path}: {links:.3f} (recorded {a['links']:.3f})", flush=True)
 
 
 def _unguardedCase(args):
@@ -469,8 +487,12 @@ def main():
     parser.add_argument('--plot', action='store_true')
     parser.add_argument('--unguarded', action='store_true',
                         help="look inside the steps over 2r of the cases run (DIR/unguarded.jsonl)")
+    parser.add_argument('--rebuild-trees', action='store_true',
+                        help="rebuild DIR/trees/<label>_from<state>.tree from the run records")
     args = parser.parse_args()
-    if args.unguarded:
+    if args.rebuild_trees:
+        rebuildTrees(args)
+    elif args.unguarded:
         unguarded(args)
     elif args.plot:
         plot(args)
