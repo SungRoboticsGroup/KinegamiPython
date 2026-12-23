@@ -947,8 +947,16 @@ Gradient-descent integration only; Kinegami's own known issues are in
   max_inequality_violation 0.01 r, after 7 steps, again through the
   divergence guard).
 - **Run records accumulate** under `save/runs/` (1-8 MB per call; the
-  benchmark's 100 calls took 167 MB); nothing deletes old ones (the test
-  scripts' temporary records are deleted at exit).
+  benchmark's 100 calls took 167 MB); nothing deletes them automatically
+  (the test scripts' temporary records are deleted at exit).
+  `pruneRuns.py` (2026-12-23) lists and, with `--delete`, removes old ones:
+  `python pruneRuns.py [--root save/runs ...] [--older-than DAYS]
+  [--max-total GB] [--delete]`.  It is a dry run without `--delete`; it
+  only touches directories directly under a root that hold call.pkl, and
+  never ones changed within the last hour (`--keep-recent`).  Scripts'
+  records live in their own `DIR/runs` (e.g. `save/flatEnds/benchmarkTrue/runs`,
+  317 MB): pass those with `--root`.  Tested in
+  `test_runRecord.testPruneRuns`; not yet run with `--delete` on real data.
 - **The error budget leaves out** one second-order term (the near-parallel
   search drifting by about alpha h / 2); the
   rounding of the default spacing to r/N covers the former at the defaults.

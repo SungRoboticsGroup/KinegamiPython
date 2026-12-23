@@ -4,7 +4,8 @@ recorded call can be inspected state by state (the clearance the optimizer
 saw, rebuilt from the record, matches what it recorded), rerunning a
 finished record loads it, a run killed part way resumes from its last
 checkpoint to exactly the result of the uninterrupted run, and a record of
-another call is refused.
+another call is refused.  pruneRuns.py chooses and removes only old run
+records.
 
 Run: python test_runRecord.py  (about 1 minute)
 """
@@ -213,9 +214,53 @@ def testLegacyRecord():
     raise AssertionError("resumeRun accepted an old record")
 
 
+def testPruneRuns():
+    """pruneRuns.py on a temporary directory of fake records: a dry run
+    removes nothing; --older-than and --max-total choose the oldest records,
+    never a directory without call.pkl nor a recent record; --delete
+    removes exactly the chosen ones."""
+    import io
+    import pruneRuns
+    root = tempfile.mkdtemp(prefix='kinegami_prune_')
+    try:
+        now = time.time()
+        ages = dict(a=10, b=5, c=2, d=0.01)            # days since the last change
+        for name, days in ages.items():
+            path = os.path.join(root, name)
+            os.makedirs(os.path.join(path, 'lengthOnly'))
+            for file, size in (('call.pkl', 1000), (os.path.join('lengthOnly', 'steps.rec'), 9000)):
+                with open(os.path.join(path, file), 'wb') as f:
+                    f.write(b'x' * size)
+            stamp = now - days * 86400
+            for folder, _, files in os.walk(path):
+                for file in files:
+                    os.utime(os.path.join(folder, file), (stamp, stamp))
+                os.utime(folder, (stamp, stamp))
+        os.makedirs(os.path.join(root, 'notARecord'))   # no call.pkl
+        old = now - 30 * 86400
+        os.utime(os.path.join(root, 'notARecord'), (old, old))
+        records = pruneRuns.findRecords([root])
+        assert [os.path.basename(r[0]) for r in records] == ['a', 'b', 'c', 'd']
+        assert all(r[1] == 10000 for r in records)
+
+        def names(chosen):
+            return [os.path.basename(r[0]) for r in chosen]
+        quiet = io.StringIO()
+        assert names(pruneRuns.prune([root], olderThanDays=3, out=quiet)) == ['a', 'b']
+        assert sorted(os.listdir(root)) == ['a', 'b', 'c', 'd', 'notARecord']      # dry run
+        assert names(pruneRuns.prune([root], maxTotalBytes=25000, out=quiet)) == ['a', 'b']
+        assert names(pruneRuns.prune([root], maxTotalBytes=0, out=quiet)) == ['a', 'b', 'c']  # d is recent
+        assert names(pruneRuns.prune([root], olderThanDays=7, maxTotalBytes=35000, out=quiet)) == ['a']
+        assert names(pruneRuns.prune([root], olderThanDays=3, delete=True, out=quiet)) == ['a', 'b']
+        assert sorted(os.listdir(root)) == ['c', 'd', 'notARecord']
+        return "dry run, --older-than, --max-total, recent and non-record directories kept, --delete"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 if __name__ == '__main__':
     tests = [testRecordContents, testRerunLoads, testKilledRunResumes, testOtherCallRefused, testNoRecord,
-             testGivenStart, testKilledSearchResumes, testLegacyRecord]
+             testGivenStart, testKilledSearchResumes, testLegacyRecord, testPruneRuns]
     failed = 0
     for test in tests:
         start = time.time()
