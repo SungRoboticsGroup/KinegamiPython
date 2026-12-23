@@ -4,7 +4,7 @@ How often round end caps decide the contacts of collision-avoiding results.
 Usage:
     python measureEndCaps.py [directory ...]
 
-For every <label>_<variant>.tree (variants other than lengthOnly) with a
+For every <label>_<variant>.tree (variants other than never, or lengthOnly) with a
 <label>_configs.json next to it (as compareCollisionAvoidance.py and
 benchmarkCollisionAvoidance.py save them), finds the pairs at contact (round-ended
 clearance below margin + 1e-3 r, margin 1e-3 r) in every configuration, and for each
@@ -69,7 +69,7 @@ def main():
             name = os.path.basename(path)[:-5]
             label, variant = name.rsplit('_', 1)
             configsPath = os.path.join(directory, f"{label}_configs.json")
-            if variant == 'lengthOnly' or not os.path.exists(configsPath):
+            if variant in ('never', 'lengthOnly') or not os.path.exists(configsPath):   # (lengthOnly before 2026-12-23)
                 continue
             with open(configsPath) as f:
                 configurations = json.load(f)

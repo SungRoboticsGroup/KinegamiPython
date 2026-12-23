@@ -49,6 +49,7 @@ Entry points:
 from __future__ import annotations
 
 import copy
+import time
 import warnings
 from dataclasses import dataclass, field
 from typing import Optional
@@ -348,8 +349,7 @@ def searchCollisionFree(lengthRun: TreeRun, inequality, inequalityTol: float = 1
 
     search='binary': if the final state collides, a collision-free state
     followed by a colliding one, anywhere (the first recorded state must be
-    collision-free).  'linear': the last collision-free state, searching
-    back from the end.  'periodic': forward along the descent, checking only
+    collision-free).  'periodic': forward along the descent, checking only
     some states, then a binary search between the last collision-free check
     and the first colliding one, for the first collision of the descent
     (if the first state collides, from the first collision-free check on).
@@ -373,8 +373,8 @@ def searchCollisionFree(lengthRun: TreeRun, inequality, inequalityTol: float = 1
     ended without one): the walk continues from where it stopped, with no
     state checked twice.  The walk is the same either way, so the result is
     the same as for the whole run."""
-    if search not in ('binary', 'linear', 'periodic'):
-        raise ValueError(f"search must be 'binary', 'linear' or 'periodic', got {search!r}")
+    if search not in ('binary', 'periodic'):
+        raise ValueError(f"search must be 'binary' or 'periodic', got {search!r}")
     if search == 'periodic' and checkEvery == 'auto' and clearance is None and schedule is None:
         raise ValueError("search='periodic' with checkEvery='auto' needs the TreeClearance (clearance=)")
     r = lengthRun.result
@@ -422,11 +422,6 @@ def searchCollisionFree(lengthRun: TreeRun, inequality, inequalityTol: float = 1
         return found(walk.result[1], walk)
     if collisionFree(candidates[-1]):
         return found(candidates[-1])
-    if search == 'linear':
-        for k in reversed(candidates[:-1]):
-            if collisionFree(k):
-                return found(k)
-        return found(None)
     if not collisionFree(candidates[0]):
         return found(None)
     return bisect(0, len(candidates) - 1)
@@ -565,7 +560,7 @@ class _StopAtFirstCollision:
         if state.feasible and self.schedule.feed(k, state.q):
             return Stop(f"stopped at the descent's first collision (between recorded states "
                         f"{self.schedule.candidates[self.schedule.result[1]]} and "
-                        f"{self.schedule.candidates[self.schedule.result[2]]}; stopAtCollision)",
+                        f"{self.schedule.candidates[self.schedule.result[2]]}; stopAtFirstCollision)",
                         restore_best=False, converged=False)
         return None
 
@@ -681,25 +676,88 @@ DEFAULT_FEASIBLE_WITHIN = 20      # outer steps a collision-avoiding run may tak
 DEFAULT_MAX_VIOLATION_RADII = 0.01   # optimizeTreeLength's default max_inequality_violation, in units of r
 
 
-def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollisions: bool = False,
+COLLISION_CHECKS = ('adaptive', 'always', 'never', 'staged', 'binary')   # or an int N: every N-th state
+
+
+def stageName(collisionCheck) -> str:
+    """The name a collisionCheck value gives its run (run.strategy, the
+    record's stage folder): the value itself, or 'everyN' for an int N."""
+    return f"every{collisionCheck}" if isinstance(collisionCheck, int) else collisionCheck
+
+
+def legacyCollisionCheck(arguments: dict):
+    """The collisionCheck equivalent to a call recorded before 2026-12-23
+    with avoidCollisions, start, search, checkEvery (and stopAtCollision,
+    which did not change the result); None where there is none
+    (search='linear')."""
+    if 'collisionCheck' in arguments:
+        return arguments['collisionCheck']
+    if not arguments.get('avoidCollisions', False):
+        return 'never'
+    start = arguments.get('start', 'tree')
+    if start == 'tree':
+        return 'always'
+    if start == 'auto':
+        return 'staged'
+    search = arguments.get('search', 'binary')
+    if search == 'binary':
+        return 'binary'
+    if search == 'periodic':
+        every = arguments.get('checkEvery', 'auto')
+        return 'adaptive' if every == 'auto' else every
+    return None
+
+
+def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCheck='adaptive',
                        configurations: Optional[list] = None, margin: Optional[float] = None,
                        cutoff: Optional[float] = None, spacing: Optional[float] = None,
-                       ignoreInitialOverlaps: bool = False, checkCollisions: Optional[bool] = None,
-                       start: str = 'tree', search: str = 'periodic', checkEvery='auto',
-                       stopAtCollision: Optional[bool] = None,
+                       ignoreInitialOverlaps: bool = False, verifyFinal: Optional[bool] = None,
                        flatEnds: bool = True, trueDistance: bool = False, record=True, checkpointEvery: Optional[int] = None,
                        **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
-    every joint on its axis of motion.  Returns the optimized copy and
-    optimize_tree's run (run.tree_after is the optimized PathTree,
+    every joint on its axis of motion and, unless collisionCheck='never',
+    the tubes from overlapping.  Returns the optimized copy and the run whose
+    result it is (run.tree_after is the optimized PathTree,
     run.result.message says why it stopped).
 
-    avoidCollisions: also keep the tubes from overlapping (clearance >=
-    margin) in every configuration given (default: the current one), as
-    inequality constraints (clearanceInequality; cutoff, spacing and
-    ignoreInitialOverlaps go to it).  Without it, collisions are not
-    checked.  With it:
+    collisionCheck: how collisions are avoided.
+    - 'adaptive' (default): optimize for length alone, checking the
+      clearance along the descent as it goes, before any point of the tree
+      could have moved 2r since the last check (two tubes of radius r must
+      move 4r relative to each other to pass through each other unseen); at
+      the first check that collides, the length-only run stops (a dubins_gd
+      Custom stopping rule, stopAtFirstCollision), a binary search back to
+      the last check finds the descent's first collision, and the
+      collision-avoiding run starts from the state before it.  That state is
+      usually far shorter than the tree, and collision-free, so the run need
+      not separate tubes that pass through each other.  If the length-only
+      descent never collides, the run starts from its end.
+    - an int N: the same, checking every N-th recorded state instead.
+    - 'always': the collision-avoiding run from the tree as given.
+    - 'staged': length-only to the end, then the collision-avoiding run from
+      its result rebuilt as a tree ('twoStage'; it separates overlapping
+      tubes when they do not pass through each other); if that gives up (not
+      converged), the adaptive search along the same length-only run and the
+      run from the state it finds.  Two-stage is the shortest whenever it
+      works, which depends on the tree.
+    - 'binary': length-only to the end; if its result collides, a binary
+      search of its states for a collision-free one followed by a colliding
+      one (about log2(states) clearance evaluations), and the run from it.
+      Collisions need not come and go only once along a descent, so this
+      finds a boundary, not necessarily the first collision.
+    - 'never': length only; the result may collide.
+    When a search finds no collision-free state (the first one collides),
+    the run starts from the tree.  run.strategy names the run whose result
+    is returned ('adaptive', 'everyN', 'binary', 'twoStage', 'always' or
+    'never'; also its record's stage folder), run.attempts every
+    collision-avoiding run made as (strategy, message, link length), and
+    run.search what the search found (searchCollisionFree; its lengthRun is
+    the length-only run, stopped early for 'adaptive' and N).
+
+    The collision constraints: clearance >= margin in every configuration
+    given (default: the current one), as inequality constraints
+    (clearanceInequality; cutoff, spacing and ignoreInitialOverlaps go to it).
     - margin defaults to DEFAULT_MARGIN_RADII * r (0), so exact contacts (a
       link's U-turn alongside its parent joint, clearance 0) are feasible
       (any margin <= inequality_tol is);
@@ -724,58 +782,24 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
       the inner loop's repair would give back the length the step gained,
       stalling the run.  (r/2 before 2026-12-22.)
 
-    start (with avoidCollisions): where the collision-avoiding run starts.
-    - 'tree' (default): from the tree as given.
-    - 'search': first optimize for length alone, keeping its recorded states;
-      if its result collides, search those states for a collision-free one
-      (search='periodic', the default: forward, checking every
-      checkEvery-th state, or with checkEvery='auto' before any point could
-      have moved 2r since the last check, then a binary search back to the
-      last check, for the first collision; search='binary': a binary search
-      for a collision-free state followed by a colliding one, about
-      log2(states) clearance evaluations; search='linear': back from the
-      end, for the last collision-free state; see searchCollisionFree) and
-      run the collision-avoiding optimization from it (q_initial).  With
-      search='periodic', stopAtCollision (default True) walks the schedule
-      while the length-only run goes and stops the run at its first
-      collision (stopAtFirstCollision, a dubins_gd Custom stopping rule),
-      instead of finishing it and searching afterwards: the same state is
-      found, without the rest of the length-only descent (run.search.lengthRun
-      is then that shortened run, not converged).  The
-      state found is usually far shorter than the tree, and collision-free,
-      so the run need not separate tubes that pass through each other (which
-      a run started from the length-only result cannot do).  Collisions need
-      not come and go only once along the descent, so a binary search finds
-      a boundary, not necessarily the last collision-free state.  If the
-      first recorded state already collides, the run starts from the tree.
-      run.search records what was found (see searchCollisionFree).
-    - 'auto': two-stage first (the collision-avoiding run from the
-      length-only result, which separates overlapping tubes when they do not
-      pass through each other); if that gives up (not converged), the
-      periodic search along the same length-only run, and the run from the
-      state it finds; if there is none, from the tree.  On six random trees
-      two-stage was the shortest whenever it worked (4 of 6) and gave up
-      quickly where it did not.
-    run.strategy is the strategy whose result is returned ('twoStage',
-    'search' or 'direct'), run.attempts every run made as (strategy,
-    message, link length).
-
-    flatEnds (with avoidCollisions; default True since 2026-12-22): measure
-    clearances with flat ends, as KinematicTree.collision does
-    (tubeClearance.TreeClearance).  False: treat tubes as round-ended, which
-    is conservative next to flat ends.  On 25 random trees with
-    start='auto', flat ends were never longer, 6.8% shorter in total and
-    always valid, at a median 1.5x the time.
+    flatEnds (default True since 2026-12-22): measure clearances with flat
+    ends, as KinematicTree.collision does (tubeClearance.TreeClearance).
+    False: treat tubes as round-ended, which is conservative next to flat
+    ends.  On 25 random trees with collisionCheck='staged', flat ends were
+    never longer, 6.8% shorter in total and always valid, at a median 1.5x
+    the time.
 
     trueDistance (with flatEnds; default False): measure by the true distance
     between the flat-ended parts, which lets parts touch end to end, as
     KinematicTree.collision's exemption for them does
     (tubeClearance.TreeClearance).
 
-    checkCollisions (default: avoidCollisions): run KinematicTree's own
-    detectCollisions on the result in every configuration (about 0.2-0.4 s
-    each); the counts are run.collisions (one per configuration), with a
-    warning if any is nonzero.
+    verifyFinal (default: True unless collisionCheck='never'): run
+    KinematicTree's own detectCollisions once on the result in every
+    configuration (about 0.2-0.4 s each), as an independent check; the
+    counts are run.collisions (one per configuration), with a warning if any
+    is nonzero.  Its time is run.verifySeconds (wall), which timings leave
+    out, as they do recording.
 
     The iteration budget max_iter_before_final_pass defaults to 50000, as in
     NewGD's sweeps (experiments.BASE_KWARGS), rather than optimize_tree's
@@ -791,32 +815,31 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     (default runRecord.DEFAULT_CHECKPOINT_EVERY); each step's history is
     recorded regardless.  run.record is the directory (None without one);
     run.recordingSeconds / recordingCpuSeconds the time spent recording,
-    which run.cpu_seconds leaves out."""
+    which run.cpu_seconds leaves out.  Scripts that time a call on the wall
+    clock subtract run.recordingSeconds and run.verifySeconds."""
     optimizeKwargs.setdefault('max_iter_before_final_pass', 50000)
-    if start not in ('tree', 'search', 'auto'):
-        raise ValueError(f"start must be 'tree', 'search' or 'auto', got {start!r}")
-    if stopAtCollision is None:
-        stopAtCollision = avoidCollisions and start == 'search' and search == 'periodic'
-    elif stopAtCollision and not (avoidCollisions and start == 'search' and search == 'periodic'):
-        raise ValueError("stopAtCollision needs avoidCollisions=True, start='search' and search='periodic' "
-                         "(start='auto' needs the whole length-only run)")
+    periodic = isinstance(collisionCheck, int) and not isinstance(collisionCheck, bool)
+    if periodic and collisionCheck < 1 or not periodic and collisionCheck not in COLLISION_CHECKS:
+        raise ValueError(f"collisionCheck must be one of {', '.join(map(repr, COLLISION_CHECKS))} "
+                         f"or a positive int, got {collisionCheck!r}")
+    avoid = collisionCheck != 'never'
+    if verifyFinal is None:
+        verifyFinal = avoid
     if configurations is None:
         configurations = [[joint.state for joint in tree.Joints]]
     recorder = None
     if record:
         from runRecord import Recorder, newRecordDirectory
         recorder = Recorder(newRecordDirectory() if record is True else record, checkpointEvery)
-        recorder.saveCall(dict(tree=tree, rootOnAxis=rootOnAxis, avoidCollisions=avoidCollisions,
+        recorder.saveCall(dict(tree=tree, rootOnAxis=rootOnAxis, collisionCheck=collisionCheck,
                                configurations=configurations, margin=margin, cutoff=cutoff, spacing=spacing,
-                               ignoreInitialOverlaps=ignoreInitialOverlaps, checkCollisions=checkCollisions,
-                               start=start, search=search, checkEvery=checkEvery,
-                               stopAtCollision=stopAtCollision, flatEnds=flatEnds,
-                               trueDistance=trueDistance,
+                               ignoreInitialOverlaps=ignoreInitialOverlaps, verifyFinal=verifyFinal,
+                               flatEnds=flatEnds, trueDistance=trueDistance,
                                optimizeKwargs=dict(optimizeKwargs)))
 
     # A q_initial passed through optimizeKwargs is in the layout of `tree`'s own
-    # model, so it starts the stages that start from `tree` (lengthOnly,
-    # direct, single), not two-stage (a rebuilt tree) or the search's run.
+    # model, so it starts the runs that start from `tree` (lengthOnly, always,
+    # never), not two-stage (a rebuilt tree) or the run from a searched state.
     givenStart = optimizeKwargs.pop('q_initial', None)
 
     def runStage(name, startTree, stagePathTree, kwargs, q_initial=None, clearanceOptions=None):
@@ -828,7 +851,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
 
     pathTree = toPathTree(tree, rootOnAxis)
     searchInfo = None
-    if avoidCollisions:
+    if avoid:
         marginGiven = margin is not None
         margin = DEFAULT_MARGIN_RADII * tree.r if margin is None else margin
         # the clearance error budget (clearanceErrorBudget), before and after
@@ -851,52 +874,55 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                                        marginGiven=marginGiven):
             warnings.warn(f"optimizeTreeLength: {message}", RuntimeWarning, stacklevel=2)
         runClearance = clearance                    # the clearance the returned run optimized against
+        inequalityTol = optimizeKwargs.get('inequality_tol', 1e-4)
         constrained = dict(optimizeKwargs)
         constrained['inequality'] = inequality
         constrained.setdefault('max_inequality_violation', DEFAULT_MAX_VIOLATION_RADII * tree.r)
         constrained.setdefault('stopping', DEFAULT_STOPPING + (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),))
         attempts = []                               # (strategy, message, link length) of each run
         run = None
-        schedule = None
-        if start in ('search', 'auto'):
-            lengthKwargs = optimizeKwargs
-            if stopAtCollision:
-                rule, schedules = stopAtFirstCollision(inequality, constrained.get('inequality_tol', 1e-4),
-                                                       clearance, checkEvery)
+        if collisionCheck != 'always':
+            # the length-only run: stopped at its first collision for the
+            # periodic checks ('adaptive', N), to the end otherwise
+            schedule, lengthKwargs = None, optimizeKwargs
+            checkEvery = collisionCheck if periodic else 'auto'
+            if collisionCheck == 'adaptive' or periodic:
+                rule, schedules = stopAtFirstCollision(inequality, inequalityTol, clearance, checkEvery)
                 lengthKwargs = {**optimizeKwargs,
                                 'stopping': (rule,) + tuple(optimizeKwargs.get('stopping', DEFAULT_STOPPING))}
             lengthRun = runStage('lengthOnly', tree, pathTree, lengthKwargs)
-            if stopAtCollision and schedules:       # (none if the stage was loaded from its record)
+            if lengthKwargs is not optimizeKwargs and schedules:    # (none if loaded from its record)
                 schedule = schedules[-1]
-        if start == 'auto':
-            # two-stage: from the length-only result rebuilt as a tree (and a
-            # clearance built on it: its model's node variables have other
-            # anchors).  (From the length-only run's final state instead,
-            # q_initial, seed1 ended at 20.853 rather than 20.533: the
-            # rebuilt tree's edges and anchors are parameterized afresh, and
-            # the optimizer takes another path.)
-            shortTree = fromPathTree(tree, lengthRun.tree_after)
-            shortInequality, shortClearance = clearanceInequality(shortTree, configurations, margin, cutoff, spacing,
-                                                                  ignoreInitialOverlaps, rootOnAxis, flatEnds, trueDistance)
-            run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis),
-                           {**constrained, 'inequality': shortInequality}, clearanceOptions=clearanceOptions)
-            attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))
-            runClearance = shortClearance
-            if not run.result.converged:
-                run, runClearance = None, clearance  # gave up: fall back to the search
-        if run is None and start in ('search', 'auto'):
-            searchInfo = searchCollisionFree(lengthRun, inequality,
-                                             constrained.get('inequality_tol', 1e-4),
-                                             'periodic' if start == 'auto' else search,
-                                             clearance, checkEvery, schedule=schedule,
-                                             constraintTol=optimizeKwargs.get('constraint_tol', 1e-4))
-            if searchInfo.index is not None:
-                run = runStage('search', tree, pathTree, constrained, q_initial=searchInfo.q,
-                               clearanceOptions=clearanceOptions)
-                attempts.append(('search', run.result.message, run.tree_after.edge_length()))
+            if collisionCheck == 'staged':
+                # two-stage: from the length-only result rebuilt as a tree (and
+                # a clearance built on it: its model's node variables have
+                # other anchors).  (From the length-only run's final state
+                # instead, q_initial, seed1 ended at 20.853 rather than 20.533:
+                # the rebuilt tree's edges and anchors are parameterized
+                # afresh, and the optimizer takes another path.)
+                shortTree = fromPathTree(tree, lengthRun.tree_after)
+                shortInequality, shortClearance = clearanceInequality(shortTree, configurations, margin, cutoff,
+                                                                      spacing, ignoreInitialOverlaps, rootOnAxis,
+                                                                      flatEnds, trueDistance)
+                run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis),
+                               {**constrained, 'inequality': shortInequality}, clearanceOptions=clearanceOptions)
+                attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))
+                runClearance = shortClearance
+                if not run.result.converged:
+                    run, runClearance = None, clearance  # gave up: fall back to the adaptive search
+            if run is None:
+                searched = 'adaptive' if collisionCheck == 'staged' else collisionCheck
+                searchInfo = searchCollisionFree(lengthRun, inequality, inequalityTol,
+                                                 'binary' if searched == 'binary' else 'periodic',
+                                                 clearance, checkEvery, schedule=schedule,
+                                                 constraintTol=optimizeKwargs.get('constraint_tol', 1e-4))
+                if searchInfo.index is not None:
+                    run = runStage(stageName(searched), tree, pathTree, constrained, q_initial=searchInfo.q,
+                                   clearanceOptions=clearanceOptions)
+                    attempts.append((stageName(searched), run.result.message, run.tree_after.edge_length()))
         if run is None:                             # from the tree as given
-            run = runStage('direct', tree, pathTree, constrained, clearanceOptions=clearanceOptions)
-            attempts.append(('direct', run.result.message, run.tree_after.edge_length()))
+            run = runStage('always', tree, pathTree, constrained, clearanceOptions=clearanceOptions)
+            attempts.append(('always', run.result.message, run.tree_after.edge_length()))
         run.strategy = attempts[-1][0]
         run.attempts = attempts
         # sample counts are fixed at the start: a straight that grew is sampled
@@ -907,16 +933,21 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
         for message in _budgetWarnings(run.clearanceBudget, max(actual, nominal), tree.r, actual=True):
             warnings.warn(f"optimizeTreeLength: {message}", RuntimeWarning, stacklevel=2)
     else:
-        run = runStage('single', tree, pathTree, optimizeKwargs)
+        run = runStage('never', tree, pathTree, optimizeKwargs)
+        run.strategy, run.attempts = 'never', []
+    run.collisionCheck = collisionCheck
     if searchInfo is not None:
         run.search = searchInfo
     result = fromPathTree(tree, run.tree_after)
-    if avoidCollisions if checkCollisions is None else checkCollisions:
+    run.verifySeconds = 0.0
+    if verifyFinal:                                 # timed apart, and left out of timings
+        began = time.perf_counter()
         run.collisions = []
         for configuration in configurations:
             moved = copy.deepcopy(result)
             moved.setConfiguration(list(configuration))
             run.collisions.append(moved.detectCollisions())
+        run.verifySeconds = time.perf_counter() - began
         if any(run.collisions):
             warnings.warn(f"optimizeTreeLength: the result collides in {sum(c > 0 for c in run.collisions)} of "
                           f"{len(configurations)} configurations (collisions per configuration: {run.collisions}; "

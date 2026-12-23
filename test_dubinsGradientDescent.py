@@ -255,7 +255,7 @@ def testOptimizeShortens():
     """A full run: shorter, valid, joints still on their axes, links matching the edges."""
     tree = trees()["seed1_5joints"]
     before = sum(link.path.length for link in tree.Links)
-    optimized, run = optimizeTreeLength(tree)
+    optimized, run = optimizeTreeLength(tree, collisionCheck='never')
     after = sum(link.path.length for link in optimized.Links)
     assert run.result.converged, run.result.message
     assert after < before, f"length {before:.3f} -> {after:.3f}"
@@ -288,7 +288,7 @@ def testOptimizeInBentConfiguration():
     neutral."""
     tree = trees()["seed0_4joints"]
     bent = setRandomStates(copy.deepcopy(tree), seed=1)
-    optimized, run = optimizeTreeLength(bent)
+    optimized, run = optimizeTreeLength(bent, collisionCheck='never')
     assert run.result.converged, run.result.message
     assert run.tree_after.condition_error_norm() < 1e-5
     for i, joint in enumerate(optimized.Joints):
@@ -302,7 +302,7 @@ def testOptimizeInBentConfiguration():
         offset = b.Pose.t - a.Pose.t
         assert np.allclose(za, zb, atol=1e-6), f"joint {i}'s neutral axis turned"
         assert np.linalg.norm(offset - np.dot(offset, za) * za) < 1e-6, f"joint {i} left its neutral axis"
-    neutral, _ = optimizeTreeLength(tree)
+    neutral, _ = optimizeTreeLength(tree, collisionCheck='never')
     bentLength = sum(link.path.length for link in optimized.Links)
     neutralLength = sum(link.path.length for link in neutral.Links)
     assert abs(bentLength - neutralLength) < 1e-4 * neutralLength, f"{bentLength} vs {neutralLength} at neutral"

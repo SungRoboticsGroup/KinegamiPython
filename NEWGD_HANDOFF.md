@@ -196,7 +196,42 @@ at the optimizer's result.  Points worth knowing:
   structure pair and live windows (51-291 pairs on 4-7 joint trees): 24-349
   ms exact, 19-78 ms with a cutoff of 2r (single-threaded BLAS).
 
-## Collision avoidance (`optimizeTreeLength(..., avoidCollisions=True)`)
+## Collision avoidance (`optimizeTreeLength(..., collisionCheck=...)`)
+**The API (2026-12-23, user):** one parameter, `collisionCheck`, replaces
+`avoidCollisions`, `start`, `search`, `checkEvery` and `stopAtCollision`;
+`verifyFinal` replaces `checkCollisions`.  The notes below this paragraph
+use the names of their time.
+
+| `collisionCheck` | what it does | before 2026-12-23 |
+|---|---|---|
+| `'adaptive'` (default) | length-only, checking before any point could have moved 2r since the last check; stops at the first colliding check, bisects back, runs from the state before the first collision | `avoidCollisions=True, start='search', search='periodic'` (`stopAtCollision` on) |
+| int N | the same, checking every N-th state | the same with `checkEvery=N` |
+| `'always'` | the collision-avoiding run from the tree | `avoidCollisions=True` (`start='tree'`) |
+| `'staged'` | length-only to the end; two-stage; if it gives up, the adaptive search and the run from there | `start='auto'` |
+| `'binary'` | length-only to the end, binary search for a boundary, run from it | `start='search', search='binary'` |
+| `'never'` | length only, may collide | `avoidCollisions=False` (the old default) |
+
+Dropped: `search='linear'` (also from `searchCollisionFree`), and the
+periodic search over a finished length-only run (`stopAtCollision=False`;
+it found the same state, slower).  A search that finds no collision-free
+state falls back to `'always'`.  Names follow: `run.strategy` and the record's
+stage folders are `adaptive`, `everyN`, `binary`, `twoStage`, `always` or
+`never` (plus `lengthOnly` for the length-only run; formerly `search`,
+`direct`, `single`); `run.collisionCheck` is the value asked for.  The
+benchmark's variants are `never`, `twoStage`, `always`, `adaptive`,
+`staged` (formerly lengthOnly, direct, periodic, auto); the scripts read
+old results.jsonl files and tree names (`benchmarkCollisionAvoidance.legacyNames`).
+`loadRun` reads old records (`view.collisionCheck` translated by
+`legacyCollisionCheck`); `resumeRun` refuses them.
+
+`verifyFinal` (default on except for `'never'`): `KinematicTree.detectCollisions`
+once per configuration on the final result (`run.collisions`), an
+independent check, never during the run.  It takes 0.2-0.4 s per
+configuration; its time is `run.verifySeconds` and every script now leaves
+it out of timings, as it does recording.  **Times reported before
+2026-12-23 include it** (about 0.5-1.5 s per call at 4 configurations, both
+stages of two-stage included), which matters only for the quick runs.
+
 NewGD now takes inequality constraints g(q) >= 0 (its README: "Inequality
 constraints"); `clearanceInequality` passes it the clearances of every
 pair, in every configuration, within `cutoff` (default 2r) of
@@ -691,8 +726,8 @@ writing):
   `$KINEGAMI_RUN_DIR`; the test scripts, run as main, send theirs to a
   temporary directory deleted at exit (`runRecord.temporaryRecordRoot`),
   and the benchmark to `DIR/runs/`): `call.pkl` (tree and arguments), `done.json`, and one folder
-  per `optimize_tree` run (`lengthOnly`, `twoStage`, `search`, `direct`,
-  `single`) with its start tree, configurations, clearance options,
+  per `optimize_tree` run (`lengthOnly`, `twoStage`, `adaptive`/`everyN`/`binary`,
+  `always`, `never`; before 2026-12-23 `search`, `direct`, `single`) with its start tree, configurations, clearance options,
   `q_initial`, code versions, `steps.rec` and the finished `run.pkl`.
 - `steps.rec` is NewGD's `RunRecorder` (branch `inequality-constraints`,
   `dubins_gd/recording.py`): every outer step's history entries (q
@@ -923,17 +958,17 @@ In the order planned:
 1. Done 2026-12-22: the benchmark, comparison and fragility reruns with
    the current defaults (`save/benchmark_maxviol0.01/`, `save/compare/`,
    `save/fragility/`).
-2. **Default strategy** (user, 2026-12-22): `start` stays `'tree'` for now.
-   `start='auto'` gives the best results (on the 25-tree benchmark at
-   round ends: shortest within 0.01 on 22, at 0.69x the time of `'tree'`;
+2. **Default strategy** (user, 2026-12-22; names of 2026-12-23): the
+   default is `collisionCheck='adaptive'`, not `'staged'`.
+   `'staged'` gives the best results (on the 25-tree benchmark at
+   round ends: shortest within 0.01 on 22, at 0.69x the time of `'always'`;
    keeping the length-only result when it passes KinematicTree's check
    would make that 24, `save/strategy/candidates.md`), but how much better
    depends strongly on the tree, and when two-stage works it engages with
-   few collisions.  While the methods are developed, test mostly with the
-   periodic search (`start='search'`, stopping the length-only run at its
-   first collision), which engages with collisions consistently: within
-   0.01 of direct on 23 of 25 trees at 0.79x its time (before early
-   stopping).  No separate KinematicTree check is added to the strategy:
+   few collisions.  While the methods are developed, test mostly with
+   `'adaptive'` (stopping the length-only run at its first collision),
+   which engages with collisions consistently: within 0.01 of `'always'`
+   on 23 of 25 trees at 0.79x its time (before early stopping).  No separate KinematicTree check is added to the strategy:
    the clearance itself is being made to match KinematicTree (flat ends,
    end-to-end contacts).  Revisit the default once that is done.
 3. **Flat end caps** are the default (user, 2026-12-22).  The true
@@ -949,7 +984,7 @@ In the order planned:
    review; both branches are pushed).
 7. Smaller items: a retention policy for `save/runs/`; per-pair
    evaluation cost.  (Checking collisions during the length-only run: done,
-   `stopAtCollision`.)  The periodic search's unguarded single steps (a
+   `collisionCheck='adaptive'`.)  The periodic search's unguarded single steps (a
    point moving more than 2r in one step, about one per descent) could hide
    a pass-through; capping the length-only run's step while the rule runs
    would remove them.

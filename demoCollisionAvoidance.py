@@ -1,8 +1,7 @@
 """
 Collision-avoiding link-length optimization (dubinsGradientDescent.optimizeTreeLength
-with avoidCollisions=True, start='search': the periodic search, which follows the
-length-only descent to its first collision and optimizes with collision avoidance from
-there) on one of test_tubeClearance's random trees, next to the length-only optimization,
+with its default collisionCheck='adaptive', which follows the length-only descent to its
+first collision and optimizes with collision avoidance from there) on one of test_tubeClearance's random trees, next to the length-only optimization,
 with checks of the results and figures.
 
 Usage:
@@ -100,12 +99,12 @@ def main():
     print(f"{args.label}: {len(tree.Joints)} joints, initial length {tree.totalLength():.3f}, "
           f"{len(configurations)} configurations\n")
     results = {}
-    for name, kwargs in [('lengthOnly', {}),
-                         ('avoiding', dict(avoidCollisions=True, configurations=configurations, start='search'))]:
+    for name, kwargs in [('lengthOnly', dict(collisionCheck='never')),
+                         ('avoiding', dict(collisionCheck='adaptive', configurations=configurations))]:
         t = time.time()
         result, run = optimizeTreeLength(tree, **kwargs)
         results[name] = (result, run)
-        check(name, result, run, configurations, (time.time() - t - run.recordingSeconds))
+        check(name, result, run, configurations, (time.time() - t - run.recordingSeconds - run.verifySeconds))
         result.save(os.path.join(out, name + '.tree'), saveDir=False)
     with open(os.path.join(out, 'configs.json'), 'w') as f:
         json.dump([list(map(float, c)) for c in configurations], f)

@@ -31,13 +31,13 @@ _cache = {}
 
 
 def recorded(checkpointEvery=None):
-    """seed1, 5 joints, start='auto' (length-only, then two-stage), recorded."""
+    """seed1, 5 joints, collisionCheck='staged' (length-only, then two-stage), recorded."""
     key = checkpointEvery
     if key not in _cache:
         tree = randomTree(1, 5, 0.5)
         configurations = randomConfigurations(tree, 3, seed=7)
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         start='auto', checkpointEvery=checkpointEvery)
+        result, run = optimizeTreeLength(tree, collisionCheck='staged', configurations=configurations,
+                                         checkpointEvery=checkpointEvery)
         _cache[key] = (tree, configurations, result, run)
     return _cache[key]
 
@@ -108,7 +108,7 @@ def testKilledRunResumes():
 
 
 def testKilledSearchResumes():
-    """start='search' stops its length-only run at the first collision (a
+    """collisionCheck='adaptive' stops its length-only run at the first collision (a
     Custom stopping rule with state of its own).  With that run cut off part
     way and resumed, the rule's checkpointed state carries over: the run
     stops at the same step, and the search finds the same state, which the
@@ -116,11 +116,10 @@ def testKilledSearchResumes():
     finished run.  (seed108, 4 joints; round ends, to keep it quick.)"""
     tree = randomTree(108, 4, 0.7)
     configurations = randomConfigurations(tree, 3, seed=7)
-    result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations, start='search',
-                                     flatEnds=False, checkpointEvery=5)
+    result, run = optimizeTreeLength(tree, configurations=configurations, flatEnds=False, checkpointEvery=5)
     view = loadRun(run.record)
     short = view.stages['lengthOnly'].run().result
-    assert 'first collision' in short.message and set(view.stages) == {'lengthOnly', 'search'}
+    assert 'first collision' in short.message and list(view.stages) == ['lengthOnly', 'adaptive']
     copy = run.record + '_killed'
     shutil.copytree(run.record, copy)
     os.remove(os.path.join(copy, 'done.json'))
@@ -130,7 +129,7 @@ def testKilledSearchResumes():
         f.truncate(int(os.path.getsize(steps) * 0.6) + 5)
     _, resumed = resumeRun(copy)
     stages = dict(loadRun(copy).done['stages'])
-    assert stages['lengthOnly'].startswith('resumed from step') and stages['search'] == 'loaded', stages
+    assert stages['lengthOnly'].startswith('resumed from step') and stages['adaptive'] == 'loaded', stages
     again = loadRun(copy).stages['lengthOnly'].run().result
     assert again.message == short.message and again.resumed_from_step > 0
     assert np.array_equal(np.array(again.q_history), np.array(short.q_history))
@@ -144,8 +143,8 @@ def testOtherCallRefused():
     """A record directory of another call is not reused."""
     tree, configurations, result, run = recorded()
     try:
-        optimizeTreeLength(randomTree(0, 4, 0.0), avoidCollisions=True, configurations=configurations,
-                           start='auto', record=run.record)
+        optimizeTreeLength(randomTree(0, 4, 0.0), collisionCheck='staged', configurations=configurations,
+                           record=run.record)
     except ValueError as e:
         return f"refused: {e}"
     raise AssertionError("a record of another call was reused")
@@ -153,7 +152,7 @@ def testOtherCallRefused():
 
 def testNoRecord():
     before = set(os.listdir(ROOT))
-    _, run = optimizeTreeLength(randomTree(0, 4, 0.0), record=False)
+    _, run = optimizeTreeLength(randomTree(0, 4, 0.0), collisionCheck='never', record=False)
     assert run.record is None and set(os.listdir(ROOT)) == before and run.recordingSeconds == 0
 
 
@@ -169,7 +168,7 @@ def testGivenStart():
     q0 = model.get_q() + 1e-3 * np.random.default_rng(0).standard_normal(model.n_total)
     out = []
     for record in (True, False):
-        _, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+        _, run = optimizeTreeLength(tree, collisionCheck='always', configurations=configurations,
                                     q_initial=q0, record=record)
         out.append(run)
     a, b = out
@@ -177,13 +176,46 @@ def testGivenStart():
     assert not np.array_equal(a.result.q_history[0], model.get_q())
     assert np.array_equal(a.result.q_final, b.result.q_final)
     view = loadRun(a.record)
-    assert np.array_equal(view.stages['direct'].q_initial, q0)
+    assert np.array_equal(view.stages['always'].q_initial, q0)
     return f"links {a.tree_after.edge_length():.4f} both ways"
+
+
+def testLegacyRecord():
+    """A record made before collisionCheck (avoidCollisions, start, search in
+    call.pkl; stage folders single, search, direct) still loads, with its
+    collisionCheck translated, and resumeRun refuses it with that value."""
+    import pickle
+    tree, configurations, result, run = recorded()
+    old = run.record + '_legacy'
+    shutil.copytree(run.record, old)
+    with open(os.path.join(old, 'call.pkl'), 'rb') as f:
+        call = pickle.load(f)
+    out = []
+    for legacy, expected in ((dict(avoidCollisions=True, start='auto'), 'staged'),
+                             (dict(avoidCollisions=True, start='search', search='periodic', checkEvery='auto',
+                                   stopAtCollision=True), 'adaptive'),
+                             (dict(avoidCollisions=True, start='search', search='periodic', checkEvery=4), 4),
+                             (dict(avoidCollisions=True, start='search'), 'binary'),
+                             (dict(avoidCollisions=True, start='tree'), 'always'),
+                             (dict(avoidCollisions=False), 'never')):
+        arguments = {k: v for k, v in call.items() if k not in ('collisionCheck', 'verifyFinal')}
+        with open(os.path.join(old, 'call.pkl'), 'wb') as f:
+            pickle.dump({**arguments, **legacy, 'checkCollisions': None}, f)
+        view = loadRun(old)
+        assert view.collisionCheck == expected, (legacy, view.collisionCheck)
+        assert list(view.stages) == ['lengthOnly', 'twoStage']
+        out.append(str(expected))
+    try:
+        resumeRun(old)
+    except ValueError as e:
+        assert "collisionCheck='never'" in str(e), e
+        return f"translated: {', '.join(out)}; resume refused"
+    raise AssertionError("resumeRun accepted an old record")
 
 
 if __name__ == '__main__':
     tests = [testRecordContents, testRerunLoads, testKilledRunResumes, testOtherCallRefused, testNoRecord,
-             testGivenStart, testKilledSearchResumes]
+             testGivenStart, testKilledSearchResumes, testLegacyRecord]
     failed = 0
     for test in tests:
         start = time.time()

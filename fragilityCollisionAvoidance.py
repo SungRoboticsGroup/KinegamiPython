@@ -1,26 +1,29 @@
 """
 How sensitive collision-avoiding optimization is to small changes: the same tree run
-with different clearance margins, and from slightly perturbed starts, with the periodic
-search (optimizeTreeLength(tree, avoidCollisions=True, start='search'): the length-only
-descent up to its first collision, then the collision-avoiding run from there) or, with
---start tree, directly from the tree.
+with different clearance margins, and from slightly perturbed starts, with
+optimizeTreeLength's collisionCheck (--collision-check; default 'adaptive': the length-only
+descent up to its first collision, then the collision-avoiding run from there; 'always':
+directly from the tree).
 
 Usage:
-    python fragilityCollisionAvoidance.py [--workers 12] [--start search|tree] [--out DIR]
-    python fragilityCollisionAvoidance.py --plot [--start search|tree] [--out DIR]
+    python fragilityCollisionAvoidance.py [--workers 12] [--collision-check adaptive|always|...] [--out DIR]
+    python fragilityCollisionAvoidance.py --plot [--collision-check adaptive|always|...] [--out DIR]
 
 Trees: seed5_6joints, seed3_7joints, seed11_6joints (compareCollisionAvoidance.py's) and
 seed100_7joints (the benchmark's), 4 configurations each (current + 3 random, seed 7).
 Runs per tree: margins 0 (the default, DEFAULT_MARGIN_RADII), 1e-4, 5e-4, 1e-3, 2e-3 r;
 and at the default margin, four starts with the tree's variables perturbed by Gaussian
 noise of standard deviation 1e-3 (q_initial; the inner loop repairs the node conditions
-first; with start='search' they start the length-only descent).  Everything else is
-optimizeTreeLength's defaults.  Each record notes its start ('tree' for records written
-before the option, when the runs were direct), so both kinds can share DIR.  (The overnight run,
+first; with 'adaptive' they start the length-only descent).  Everything else is
+optimizeTreeLength's defaults.  Each record notes its collisionCheck, so several can
+share DIR (records from before 2026-12-23 note start: 'search', now 'adaptive', or
+'tree', now 'always', which records without either are).  (The overnight run,
 save/overnight/fragility/, used the defaults of that time: margin 1e-3 r for the
 perturbed starts, the earlier sampling, max_inequality_violation r/2.)  Each
 result is checked (node conditions, exact clearance, KinematicTree collisions).
-Results go to DIR/results.jsonl (one line per run); --plot writes DIR/fragility_<start>.png.
+Results go to DIR/results.jsonl (one line per run); --plot writes
+DIR/fragility_<collisionCheck>.png (fragility_search.png and fragility_tree.png before
+2026-12-23).
 """
 import os
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
@@ -40,17 +43,24 @@ TREES = {'seed5_6joints': (5, 6, 0.3), 'seed3_7joints': (3, 7, 0.7), 'seed11_6jo
 MARGINS = [0.0, 1e-4, 5e-4, 1e-3, 2e-3]
 PERTURBATIONS = 4
 NOISE = 1e-3
-START = 'search'      # optimizeTreeLength's start (--start)
+CHECK = 'adaptive'    # optimizeTreeLength's collisionCheck (--collision-check)
 
 from dubinsGradientDescent import DEFAULT_MARGIN_RADII as PERTURBED_MARGIN   # the perturbed starts' margin
+
+
+def collisionCheckOf(record):
+    """A record's collisionCheck (records from before 2026-12-23 note start)."""
+    if 'collisionCheck' in record:
+        return record['collisionCheck']
+    return 'adaptive' if record.get('start', 'tree') == 'search' else 'always'
 
 
 def jobs():
     for label in TREES:
         for margin in MARGINS:
-            yield dict(label=label, margin=margin, perturbation=None, start=START)
+            yield dict(label=label, margin=margin, perturbation=None, collisionCheck=CHECK)
         for k in range(PERTURBATIONS):
-            yield dict(label=label, margin=PERTURBED_MARGIN, perturbation=k, start=START)
+            yield dict(label=label, margin=PERTURBED_MARGIN, perturbation=k, collisionCheck=CHECK)
 
 
 def runJob(job):
@@ -71,9 +81,10 @@ def runJob(job):
             rng = np.random.default_rng(1000 + job['perturbation'])
             kwargs['q_initial'] = model.get_q() + NOISE * rng.standard_normal(model.n_total)
         start = time.time()
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         margin=job['margin'] * tree.r, start=job['start'], **kwargs)
-        record.update(measure(result, run, configurations, (time.time() - start - run.recordingSeconds)))
+        result, run = optimizeTreeLength(tree, collisionCheck=job['collisionCheck'], configurations=configurations,
+                                         margin=job['margin'] * tree.r, **kwargs)
+        record.update(measure(result, run, configurations,
+                              time.time() - start - run.recordingSeconds - run.verifySeconds))
     except Exception:
         record['error'] = traceback.format_exc()
     return record
@@ -86,9 +97,9 @@ def run(args):
     done = set()
     if os.path.exists(path):
         with open(path) as f:
-            done = {(r['label'], r['margin'], r['perturbation'], r.get('start', 'tree'))
+            done = {(r['label'], r['margin'], r['perturbation'], collisionCheckOf(r))
                     for r in map(json.loads, f) if 'error' not in r}
-    todo = [j for j in jobs() if (j['label'], j['margin'], j['perturbation'], j['start']) not in done]
+    todo = [j for j in jobs() if (j['label'], j['margin'], j['perturbation'], j['collisionCheck']) not in done]
     print(f"{len(todo)} runs", flush=True)
     with multiprocessing.get_context('fork').Pool(args.workers) as pool:
         for record in pool.imap_unordered(runJob, todo):
@@ -104,7 +115,7 @@ def plot(args):
     import matplotlib.pyplot as plt
     with open(os.path.join(args.out, 'results.jsonl')) as f:
         records = [json.loads(line) for line in f if line.strip()]
-    records = [r for r in records if 'error' not in r and r.get('start', 'tree') == START]
+    records = [r for r in records if 'error' not in r and collisionCheckOf(r) == CHECK]
     labels = list(TREES)
     fig, ax = plt.subplots(figsize=(9, 5))
     for i, label in enumerate(labels):
@@ -123,26 +134,26 @@ def plot(args):
     ax.set_xticks(range(len(labels)))
     ax.set_xticklabels(labels)
     ax.set_ylabel('link length (collision-free)')
-    ax.set_title(f"Sensitivity to the margin and the start (start='{START}'; x: invalid)")
+    ax.set_title(f"Sensitivity to the margin and the start (collisionCheck={CHECK!r}; x: invalid)")
     ax.legend(fontsize=7)
     fig.tight_layout()
-    fig.savefig(os.path.join(args.out, f'fragility_{START}.png'), dpi=120)
+    fig.savefig(os.path.join(args.out, f'fragility_{CHECK}.png'), dpi=120)
     for label in labels:
         lengths = sorted(r['links'] for r in records if r['label'] == label)
         print(label, ' '.join(f"{L:.2f}" for L in lengths))
-    print(f"Wrote {args.out}/fragility_{START}.png")
+    print(f"Wrote {args.out}/fragility_{CHECK}.png")
 
 
 def main():
-    global START
+    global CHECK
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--workers', type=int, default=12)
     parser.add_argument('--out', default=OUT)
     parser.add_argument('--plot', action='store_true')
-    parser.add_argument('--start', choices=['search', 'tree'], default=START,
-                        help="the periodic search (default) or directly from the tree")
+    parser.add_argument('--collision-check', default=CHECK,
+                        help="optimizeTreeLength's collisionCheck (default 'adaptive'; an int for every N)")
     args = parser.parse_args()
-    START = args.start
+    CHECK = int(args.collision_check) if args.collision_check.isdigit() else args.collision_check
     plot(args) if args.plot else run(args)
 
 

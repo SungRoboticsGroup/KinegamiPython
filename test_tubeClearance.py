@@ -253,7 +253,7 @@ def trees():
         for seed, n, branching in [(0, 4, 0.0), (1, 5, 0.5), (3, 7, 0.7), (11, 6, 0.5)]:
             TREES[f"seed{seed}_{n}joints"] = randomTree(seed, n, branching)
         for label in ["seed1_5joints", "seed11_6joints"]:
-            TREES[label + "_shortened"] = optimizeTreeLength(TREES[label])[0]
+            TREES[label + "_shortened"] = optimizeTreeLength(TREES[label], collisionCheck='never')[0]
     return TREES
 
 
@@ -341,7 +341,7 @@ def testCollisionVerdicts():
 def testOptimizedTree():
     tree = trees()["seed1_5joints"]
     configs = randomConfigurations(tree, 2, seed=7)
-    optimized, run = optimizeTreeLength(tree)
+    optimized, run = optimizeTreeLength(tree, collisionCheck='never')
     G0, G1 = bodyTransforms(tree, configs), bodyTransforms(optimized, configs)
     gError = max(np.max(np.abs(G0[c][b] - G1[c][b])) for c in range(len(configs)) for b in G0[c])
     assert gError < 1e-6, f"body transforms changed by {gError:.2e} when the joints moved along their axes"

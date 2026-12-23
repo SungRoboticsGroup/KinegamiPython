@@ -28,13 +28,14 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-VARIANTS = ['twoStage', 'direct', 'periodic', 'auto']
+VARIANTS = ['twoStage', 'always', 'adaptive', 'staged']
 CONDITION_TOL = 1e-4
 
 
 def results(directory):
+    from benchmarkCollisionAvoidance import legacyNames     # results from before 2026-12-23
     with open(os.path.join(directory, 'results.jsonl')) as f:
-        return {r['label']: r for r in map(json.loads, filter(str.strip, f)) if 'error' not in r}
+        return {r['label']: r for r in map(legacyNames, map(json.loads, filter(str.strip, f))) if 'error' not in r}
 
 
 def smallestClearance(job):
@@ -43,7 +44,12 @@ def smallestClearance(job):
     from plotFlatEndAccuracy import load
     from test_tubeClearance import smallestFlatClearances, smallestTrueClearances
     warnings.simplefilter('ignore')
-    tree, configurations = load(os.path.join(directory, 'trees', f"{label}_{variant}.tree"), None)
+    from benchmarkCollisionAvoidance import LEGACY
+    path = os.path.join(directory, 'trees', f"{label}_{variant}.tree")
+    if not os.path.exists(path):                    # saved under the name of before 2026-12-23
+        old = {new: old for old, new in LEGACY.items()}.get(variant, variant)
+        path = os.path.join(directory, 'trees', f"{label}_{old}.tree")
+    tree, configurations = load(path, None)
     smallest = (smallestTrueClearances if true else smallestFlatClearances)(tree, configurations).min() / tree.r
     return label, variant, float(smallest)
 
@@ -61,11 +67,11 @@ def main():
     one, two = args.names
     rnd, flat = results(args.round), results(args.flat)
     labels = sorted(set(rnd) & set(flat), key=lambda s: int(s[4:].split('_')[0]))
-    jobs = [(args.flat, label, v, flat[label].get('trueDistance', False)) for label in labels for v in VARIANTS if v != 'auto']
+    jobs = [(args.flat, label, v, flat[label].get('trueDistance', False)) for label in labels for v in VARIANTS if v != 'staged']
     with multiprocessing.get_context('fork').Pool(args.workers) as pool:
         exact = {(label, v): value for label, v, value in pool.imap_unordered(smallestClearance, jobs)}
     for label in labels:
-        exact[(label, 'auto')] = exact[(label, flat[label]['auto']['strategy'])]
+        exact[(label, 'staged')] = exact[(label, flat[label]['staged']['strategy'])]
 
     from KinematicTree import KinematicTree
     tolerance = KinematicTree.CONTACT_TOLERANCE
@@ -88,16 +94,16 @@ def main():
                      f"| {np.sum(np.abs(d) <= 0.01)} | {np.sum(d > 0.01)} | {sum(rnd[l][v]['links'] for l in both):.2f} / "
                      f"{sum(flat[l][v]['links'] for l in both):.2f} | {np.median(ratio):.2f} ({ratio.max():.2f}) | "
                      f"{min(exact[(l, v)] for l in labels if ok[two, l, v]):.1e} r |")
-    lines += ["", f"Link lengths (length only; then {one} / {two}; ! invalid) and the exact smallest clearance of {two} auto:", "",
-              f"| tree | length only | two-stage | direct | periodic | auto | {two} auto: strategy, clearance | auto time (s) |",
+    lines += ["", f"Link lengths (length only; then {one} / {two}; ! invalid) and the exact smallest clearance of {two} staged:", "",
+              f"| tree | length only | two-stage | always | adaptive | staged | {two} staged: strategy, clearance | staged time (s) |",
               "|---|---|---|---|---|---|---|---|"]
 
     def cell(l, v):
         return ' / '.join(f"{d[l][v]['links']:.2f}{'' if ok[e, l, v] else '!'}" for e, d in ((one, rnd), (two, flat)))
     for l in labels:
-        short = flat[l]['lengthOnly']
+        short = flat[l]['never']
         lines.append(f"| {l} | {short['links']:.2f}{'' if valid(short) else '!'} | " + ' | '.join(cell(l, v) for v in VARIANTS)
-                     + f" | {flat[l]['auto']['strategy']}, {exact[(l, 'auto')]:+.1e} r | {rnd[l]['auto']['seconds']:.0f} / {flat[l]['auto']['seconds']:.0f} |")
+                     + f" | {flat[l]['staged']['strategy']}, {exact[(l, 'staged')]:+.1e} r | {rnd[l]['staged']['seconds']:.0f} / {flat[l]['staged']['seconds']:.0f} |")
     gaveUp = {e: [l for l in labels if not d[l]['twoStage']['converged']] for e, d in ((one, rnd), (two, flat))}
     lines += ["", f"Two-stage gave up: {one} {len(gaveUp[one])} ({', '.join(gaveUp[one])}); "
               f"{two} {len(gaveUp[two])} ({', '.join(gaveUp[two])})."]
@@ -108,8 +114,8 @@ def main():
 
     fig, axes = plt.subplots(3, 1, figsize=(max(9, 0.5 * len(labels)), 10), sharex=True)
     x = np.arange(len(labels))
-    for ax, v in zip(axes[:2], ('twoStage', 'auto')):
-        ax.plot(x, [flat[l]['lengthOnly']['links'] for l in labels], '_', color='0.4', markersize=16, label='length only (may collide)')
+    for ax, v in zip(axes[:2], ('twoStage', 'staged')):
+        ax.plot(x, [flat[l]['never']['links'] for l in labels], '_', color='0.4', markersize=16, label='length only (may collide)')
         for e, d, dx, color in ((one, rnd, -0.13, 'C1'), (two, flat, 0.13, 'C0')):
             y = np.array([d[l][v]['links'] for l in labels])
             good = np.array([ok[e, l, v] for l in labels])
@@ -120,8 +126,8 @@ def main():
         ax.grid(axis='y', alpha=0.3)
     ax = axes[2]
     for e, d, dx, color in ((one, rnd, -0.2, 'C1'), (two, flat, 0.2, 'C0')):
-        ax.bar(x + dx, [d[l]['auto']['seconds'] for l in labels], 0.4, color=color, label=e)
-    ax.set(ylabel='seconds', title='auto: time', yscale='log')
+        ax.bar(x + dx, [d[l]['staged']['seconds'] for l in labels], 0.4, color=color, label=e)
+    ax.set(ylabel='seconds', title='staged: time', yscale='log')
     ax.legend(fontsize=8)
     ax.set_xticks(x, [l.replace('joints', '') for l in labels], rotation=60, ha='right', fontsize=8)
     fig.tight_layout()

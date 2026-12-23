@@ -8,9 +8,12 @@ under DEFAULT_RECORD_ROOT (save/runs, or $KINEGAMI_RUN_DIR) unless record
 names one:
 
     call.pkl, call.json   the tree and every argument (resumeRun reruns the call)
-    done.json             written when the call finishes: strategy, attempts, collisions
+    done.json             written when the call finishes: strategy, attempts, collisions,
+                          verifySeconds
     <stage>/              one per optimize_tree run the call makes, named
-                          lengthOnly, twoStage, search, direct or single:
+                          lengthOnly, twoStage, adaptive, everyN, binary, always
+                          or never (run.strategy names the one returned; records
+                          made before 2026-12-23 have single, search and direct):
         stage.json        its parameters, a fingerprint of its inputs, code versions
         start.pkl         the KinematicTree it starts from, the configurations,
                           q_initial and the clearance options (to rebuild the
@@ -23,18 +26,22 @@ names one:
 Inspecting: loadRun(directory) gives a RunView; view.stages[name] is a
 StageView with the histories (as far as they were recorded), q(k), tree(k)
 (the KinematicTree at recorded state k), inequality() / clearance() (the ones
-the optimizer used, rebuilt) and evaluate(k).
+the optimizer used, rebuilt) and evaluate(k); view.collisionCheck is the
+call's collisionCheck (translated for records made before it existed,
+dubinsGradientDescent.legacyCollisionCheck).
 
 Resuming: resumeRun(directory), or optimizeTreeLength(..., record=directory)
 with the same arguments: finished stages are loaded from run.pkl, a stage
 that stopped part way continues from its last checkpoint (bit for bit as if
 it had not stopped), and later stages run as usual.  A stage whose inputs
 differ from the recorded ones (another tree, other arguments) raises
-ValueError instead of mixing two runs.
+ValueError instead of mixing two runs.  Records made before collisionCheck
+replaced avoidCollisions / start / search (2026-12-23) cannot be resumed.
 
 Time spent recording is measured (run.recordingSeconds, wall, and
 run.recordingCpuSeconds) and left out of TreeRun.cpu_seconds; scripts that
-time runs on the wall clock subtract run.recordingSeconds.
+time runs on the wall clock subtract run.recordingSeconds (and
+run.verifySeconds, optimizeTreeLength's final KinematicTree check).
 """
 from __future__ import annotations
 
@@ -178,8 +185,9 @@ class Recorder:
     def finish(self, run, result) -> None:
         def save():
             _writeJson(os.path.join(self.directory, 'done.json'), {
-                'strategy': getattr(run, 'strategy', 'single'), 'attempts': getattr(run, 'attempts', None),
-                'collisions': getattr(run, 'collisions', None), 'message': run.result.message,
+                'strategy': getattr(run, 'strategy', None), 'attempts': getattr(run, 'attempts', None),
+                'collisions': getattr(run, 'collisions', None),
+                'verifySeconds': getattr(run, 'verifySeconds', 0.0), 'message': run.result.message,
                 'converged': run.result.converged, 'links': run.tree_after.edge_length(),
                 'stages': self.stages, 'recordingSeconds': self.seconds})
         self._timed(save)
@@ -364,11 +372,12 @@ class RunView:
         if os.path.exists(done):
             with open(done) as f:
                 self.done = json.load(f)
-        self.stages = {}
-        for name in ('single', 'lengthOnly', 'twoStage', 'search', 'direct'):
-            folder = os.path.join(directory, name)
-            if os.path.exists(os.path.join(folder, 'stage.json')):
-                self.stages[name] = StageView(folder)
+        self.stages = {}                    # in the order they were made
+        names = [n for n in os.listdir(directory) if os.path.exists(os.path.join(directory, n, 'stage.json'))]
+        for name in sorted(names, key=lambda n: os.path.getmtime(os.path.join(directory, n, 'stage.json'))):
+            self.stages[name] = StageView(os.path.join(directory, name))
+        from dubinsGradientDescent import legacyCollisionCheck
+        self.collisionCheck = legacyCollisionCheck(self.arguments)
 
     def __repr__(self):
         parts = [f"{n}: {len(s)} states{'' if s.finished else ' (unfinished)'}" for n, s in self.stages.items()]
@@ -386,6 +395,11 @@ def resumeRun(directory: str, **overrides):
     from dubinsGradientDescent import optimizeTreeLength
     with open(os.path.join(directory, 'call.pkl'), 'rb') as f:
         arguments = pickle.load(f)
+    if 'collisionCheck' not in arguments:
+        from dubinsGradientDescent import legacyCollisionCheck
+        raise ValueError(f"{directory} records a call made before collisionCheck replaced avoidCollisions, "
+                         f"start and search (2026-12-23), which cannot be resumed; rerun it with "
+                         f"collisionCheck={legacyCollisionCheck(arguments)!r} in a new record directory")
     arguments = {**arguments, **overrides}
     optimizeKwargs = arguments.pop('optimizeKwargs')
     tree = arguments.pop('tree')

@@ -1,16 +1,19 @@
 """
 Compare ways of optimizing link length on random trees, each checked for validity:
 
-    length only   optimizeTreeLength(tree): no collision checking
-    two-stage     length only first, then optimizeTreeLength(result, avoidCollisions=True)
-    direct        optimizeTreeLength(tree, avoidCollisions=True)
-    search        optimizeTreeLength(tree, avoidCollisions=True, start='search', search='binary'):
-                  length only, then a binary search of its states for a collision-free one,
-                  and the collision-avoiding run from there
-    periodic      the same with search='periodic': forward along the descent, checking
-                  whenever any point could have moved 2r since the last check, then a
-                  binary search back to it, for the first collision (the default search;
-                  the length-only run stops at that collision, stopAtCollision)
+    never         optimizeTreeLength(tree, collisionCheck='never'): length only
+    two-stage     never first, then optimizeTreeLength(result, collisionCheck='always')
+    always        optimizeTreeLength(tree, collisionCheck='always')
+    binary        optimizeTreeLength(tree, collisionCheck='binary'): length only, then a
+                  binary search of its states for a collision-free one, and the
+                  collision-avoiding run from there
+    adaptive      optimizeTreeLength(tree) (the default): forward along the descent,
+                  checking whenever any point could have moved 2r since the last check,
+                  stopping the length-only run at the first colliding check, then a binary
+                  search back to the last check, for the first collision
+
+(Before 2026-12-23: length only, two-stage, direct, search and periodic; the saved
+trees were <label>_lengthOnly / _direct / _search / _periodic.tree.)
 
 Usage:
     python compareCollisionAvoidance.py [tree labels ...] [--configs N] [--seed S] [--round-ends] [--out DIR]
@@ -20,7 +23,7 @@ Trees are test_dubinsGradientDescent.randomTree, labeled seed<seed>_<joints>join
 (default 3, seed 7).
 
 For each result it prints the total link length, time (two-stage includes the
-length-only stage), iterations, and checks on the tree rebuilt as a KinematicTree:
+length-only stage; recording and the final KinematicTree check left out), iterations, and checks on the tree rebuilt as a KinematicTree:
 - cond: the node condition error on the gap-free tree the optimizer returns,
 - min clr: the smallest exact flat-ended clearance over the pairs KinematicTree checks, in
   every configuration (test_tubeClearance.smallestFlatClearances),
@@ -29,8 +32,8 @@ length-only stage), iterations, and checks on the tree rebuilt as a KinematicTre
 and why the run stopped.
 
 Writes to save/collisionAvoidance/compare/: <label>_configs.json and
-<label>_{lengthOnly,twoStage,direct,search,periodic}.tree, for
-    python viewConfigurations.py save/collisionAvoidance/compare/<label>_direct.tree \\
+<label>_{never,twoStage,always,binary,adaptive}.tree, for
+    python viewConfigurations.py save/collisionAvoidance/compare/<label>_always.tree \\
         --configs save/collisionAvoidance/compare/<label>_configs.json
 or inspectOverlaps.py with the same arguments.
 """
@@ -94,45 +97,48 @@ def main():
         with open(os.path.join(OUT, f"{label}_configs.json"), 'w') as f:
             json.dump([list(map(float, c)) for c in configurations], f)
 
-        start = time.time()
-        short, run = optimizeTreeLength(tree)
-        lengthOnlySeconds = (time.time() - start - run.recordingSeconds)
-        print('   length only   ', check(short, run, configurations, lengthOnlySeconds), flush=True)
-        short.save(os.path.join(OUT, f"{label}_lengthOnly.tree"), saveDir=False)
+        def seconds(start, run):                    # recording and the final check left out
+            return time.time() - start - run.recordingSeconds - run.verifySeconds
 
         start = time.time()
-        result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations,
+        short, run = optimizeTreeLength(tree, collisionCheck='never')
+        lengthOnlySeconds = seconds(start, run)
+        print('   never         ', check(short, run, configurations, lengthOnlySeconds), flush=True)
+        short.save(os.path.join(OUT, f"{label}_never.tree"), saveDir=False)
+
+        start = time.time()
+        result, run = optimizeTreeLength(short, collisionCheck='always', configurations=configurations,
                                          flatEnds=FLAT)
-        print('   two-stage     ', check(result, run, configurations, lengthOnlySeconds + (time.time() - start - run.recordingSeconds)),
+        print('   two-stage     ', check(result, run, configurations, lengthOnlySeconds + seconds(start, run)),
               flush=True)
         result.save(os.path.join(OUT, f"{label}_twoStage.tree"), saveDir=False)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
+        result, run = optimizeTreeLength(tree, collisionCheck='always', configurations=configurations,
                                          flatEnds=FLAT)
-        print('   direct        ', check(result, run, configurations, (time.time() - start - run.recordingSeconds)), flush=True)
-        result.save(os.path.join(OUT, f"{label}_direct.tree"), saveDir=False)
+        print('   always        ', check(result, run, configurations, seconds(start, run)), flush=True)
+        result.save(os.path.join(OUT, f"{label}_always.tree"), saveDir=False)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         start='search', search='binary', flatEnds=FLAT)
+        result, run = optimizeTreeLength(tree, collisionCheck='binary', configurations=configurations,
+                                         flatEnds=FLAT)
         found = run.search
         where = ("none collision-free" if found.index is None else
                  f"state {found.index}/{found.states}, length {found.length:.2f}")
-        print('   search        ', check(result, run, configurations, (time.time() - start - run.recordingSeconds)),
+        print('   binary        ', check(result, run, configurations, seconds(start, run)),
               f"[{where}, {found.evaluations} evaluations]", flush=True)
-        result.save(os.path.join(OUT, f"{label}_search.tree"), saveDir=False)
+        result.save(os.path.join(OUT, f"{label}_binary.tree"), saveDir=False)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         start='search', search='periodic', flatEnds=FLAT)
+        result, run = optimizeTreeLength(tree, collisionCheck='adaptive', configurations=configurations,
+                                         flatEnds=FLAT)
         found = run.search
         where = ("none collision-free" if found.index is None else
                  f"state {found.index}/{found.states}, length {found.length:.2f}")
-        print('   periodic      ', check(result, run, configurations, (time.time() - start - run.recordingSeconds)),
+        print('   adaptive      ', check(result, run, configurations, seconds(start, run)),
               f"[{where}, {found.evaluations} evaluations, {len(found.checked)} checks, "
               f"{found.unguardedSteps} unguarded steps]", flush=True)
-        result.save(os.path.join(OUT, f"{label}_periodic.tree"), saveDir=False)
+        result.save(os.path.join(OUT, f"{label}_adaptive.tree"), saveDir=False)
 
 
 if __name__ == '__main__':

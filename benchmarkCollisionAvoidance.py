@@ -11,18 +11,24 @@ For each tree (test_dubinsGradientDescent.randomTree with seed s, 4-8 joints and
 branching probability chosen from the seed) and its configurations (current + 3 random,
 seed 7), it runs, each checked on the tree rebuilt as a KinematicTree:
 
-    lengthOnly   optimizeTreeLength(tree)                       (no collision checking)
-    twoStage     lengthOnly, then optimizeTreeLength(result, avoidCollisions=True)
-    direct       optimizeTreeLength(tree, avoidCollisions=True)
-    periodic     optimizeTreeLength(tree, avoidCollisions=True, start='search', search='periodic'):
-                 the length-only descent up to its first collision (where the run stops,
-                 stopAtCollision), then the collision-avoiding run from there
-    auto         start='auto': twoStage if it converges, otherwise periodic (derived from
-                 those two runs: start='auto' searches its whole length-only run afterwards,
-                 which finds the same state; its time is twoStage's plus periodic's less
-                 periodic's shortened length-only run)
+    never        optimizeTreeLength(tree, collisionCheck='never')   (length only)
+    twoStage     never, then optimizeTreeLength(result, collisionCheck='always')
+    always       optimizeTreeLength(tree, collisionCheck='always')
+    adaptive     optimizeTreeLength(tree) (collisionCheck='adaptive', the default): the
+                 length-only descent up to its first collision (where the run stops),
+                 then the collision-avoiding run from there
+    staged       collisionCheck='staged': twoStage if it converges, otherwise adaptive
+                 (derived from those two runs: 'staged' searches its whole length-only
+                 run afterwards, which finds the same state; its time is twoStage's plus
+                 adaptive's less adaptive's shortened length-only run)
 
-Checks per result: total link length; time (wall, single-threaded BLAS); converged and
+(Before 2026-12-23 the variants were lengthOnly, twoStage, direct, periodic and auto;
+--plot reads results.jsonl files with those names.)
+
+Checks per result: total link length; time (wall, single-threaded BLAS, leaving out
+recording and the final KinematicTree check, run.recordingSeconds and run.verifySeconds;
+before 2026-12-23 times included the final check, about 0.2-0.4 s per configuration
+per call); converged and
 the stop message; node condition error on the returned PathTree; the smallest exact
 clearance over every pair KinematicTree checks in every configuration
 (test_tubeClearance.referenceClearances); KinematicTree.detectCollisions per configuration.
@@ -56,7 +62,8 @@ import warnings
 import numpy as np
 
 OUT = os.path.join('save', 'overnight', 'benchmark')
-VARIANTS = ['lengthOnly', 'twoStage', 'direct', 'periodic', 'auto']
+VARIANTS = ['never', 'twoStage', 'always', 'adaptive', 'staged']
+LEGACY = dict(lengthOnly='never', direct='always', periodic='adaptive', auto='staged')   # names before 2026-12-23
 BRANCHING = [0.0, 0.3, 0.5, 0.7]
 
 
@@ -111,49 +118,52 @@ def runTree(seed, out, flatEnds=True, maxViolation=None, trueDistance=False):
         with open(os.path.join(trees, f"{label}_configs.json"), 'w') as f:
             json.dump([list(map(float, c)) for c in configurations], f)
         record['initialLinks'] = float(sum(l.path.length for l in tree.Links[1:]))
-        avoid = dict(avoidCollisions=True, configurations=configurations, flatEnds=flatEnds, trueDistance=trueDistance)
+        avoid = dict(configurations=configurations, flatEnds=flatEnds, trueDistance=trueDistance)
         if maxViolation is not None:
             avoid['max_inequality_violation'] = maxViolation * tree.r
 
         def save(name, result):
             result.save(os.path.join(trees, f"{label}_{name}.tree"), saveDir=False)
 
-        start = time.time()
-        short, run = optimizeTreeLength(tree, configurations=configurations, checkCollisions=True)
-        lengthSeconds = (time.time() - start - run.recordingSeconds)
-        record['lengthOnly'] = measure(short, run, configurations, lengthSeconds)
-        save('lengthOnly', short)
+        def seconds(start, run):                    # recording and the final check left out
+            return time.time() - start - run.recordingSeconds - run.verifySeconds
 
         start = time.time()
-        result, run = optimizeTreeLength(short, **avoid)
-        record['twoStage'] = measure(result, run, configurations, lengthSeconds + (time.time() - start - run.recordingSeconds))
+        short, run = optimizeTreeLength(tree, collisionCheck='never', verifyFinal=True, configurations=configurations)
+        lengthSeconds = seconds(start, run)
+        record['never'] = measure(short, run, configurations, lengthSeconds)
+        save('never', short)
+
+        start = time.time()
+        result, run = optimizeTreeLength(short, collisionCheck='always', **avoid)
+        record['twoStage'] = measure(result, run, configurations, lengthSeconds + seconds(start, run))
         save('twoStage', result)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, **avoid)
-        record['direct'] = measure(result, run, configurations, (time.time() - start - run.recordingSeconds))
-        save('direct', result)
+        result, run = optimizeTreeLength(tree, collisionCheck='always', **avoid)
+        record['always'] = measure(result, run, configurations, seconds(start, run))
+        save('always', result)
 
         start = time.time()
-        result, run = optimizeTreeLength(tree, start='search', search='periodic', **avoid)
-        record['periodic'] = measure(result, run, configurations, (time.time() - start - run.recordingSeconds))
+        result, run = optimizeTreeLength(tree, collisionCheck='adaptive', **avoid)
+        record['adaptive'] = measure(result, run, configurations, seconds(start, run))
         found = run.search
-        record['periodic'].update(searchIndex=found.index, searchStates=found.states,
+        record['adaptive'].update(searchIndex=found.index, searchStates=found.states,
                                   searchLength=None if found.index is None else float(found.length),
                                   searchEvaluations=found.evaluations, unguardedSteps=found.unguardedSteps,
                                   searchLengthSeconds=float(found.lengthRun.cpu_seconds),
                                   searchLengthStates=len(found.lengthRun.result.q_history))
-        save('periodic', result)
+        save('adaptive', result)
 
-        # start='auto' = twoStage if it converged, else periodic (the same
-        # search result, found afterwards along twoStage's length-only run)
+        # 'staged' = twoStage if it converged, else adaptive (the same search
+        # result, found afterwards along twoStage's length-only run)
         two = record['twoStage']
         if two['converged']:
-            record['auto'] = dict(two, strategy='twoStage')
+            record['staged'] = dict(two, strategy='twoStage')
         else:
-            record['auto'] = dict(record['periodic'], strategy='periodic',
-                                  seconds=two['seconds'] + record['periodic']['seconds']
-                                  - record['periodic']['searchLengthSeconds'])
+            record['staged'] = dict(record['adaptive'], strategy='adaptive',
+                                    seconds=two['seconds'] + record['adaptive']['seconds']
+                                    - record['adaptive']['searchLengthSeconds'])
     except Exception:
         record['error'] = traceback.format_exc()
     return record
@@ -183,17 +193,26 @@ def _runTree(args):
     return runTree(*args)
 
 
+def legacyNames(record):
+    """A results.jsonl record with the variant names of before 2026-12-23
+    (LEGACY) renamed."""
+    record = {LEGACY.get(k, k): v for k, v in record.items()}
+    if isinstance(record.get('staged'), dict) and record['staged'].get('strategy') == 'periodic':
+        record['staged'] = dict(record['staged'], strategy='adaptive')
+    return record
+
+
 def plot(args):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     path = os.path.join(args.out, 'results.jsonl')
     with open(path) as f:
-        records = [json.loads(line) for line in f if line.strip()]
+        records = [legacyNames(json.loads(line)) for line in f if line.strip()]
     errors = [r for r in records if 'error' in r]
     records = sorted((r for r in records if 'error' not in r), key=lambda r: (r['joints'], r['seed']))
-    avoiding = ['twoStage', 'direct', 'periodic', 'auto']
-    colors = dict(lengthOnly='0.5', twoStage='C0', direct='C1', periodic='C2', auto='C3')
+    avoiding = ['twoStage', 'always', 'adaptive', 'staged']
+    colors = dict(never='0.5', twoStage='C0', always='C1', adaptive='C2', staged='C3')
 
     def valid(m):
         return m['converged'] and sum(m['collisions']) == 0 and m['condition'] < 1e-4
@@ -202,7 +221,7 @@ def plot(args):
     fig, ax = plt.subplots(figsize=(max(8, 0.45 * len(records)), 5))
     x = np.arange(len(records))
     for i, v in enumerate(avoiding):
-        rel = np.array([r[v]['links'] / r['lengthOnly']['links'] for r in records])
+        rel = np.array([r[v]['links'] / r['never']['links'] for r in records])
         ok = np.array([valid(r[v]) for r in records])
         dx = (i - 1.5) * 0.18
         ax.scatter(x[ok] + dx, rel[ok], color=colors[v], label=v, s=25)
@@ -218,7 +237,7 @@ def plot(args):
     fig.savefig(os.path.join(args.out, 'lengths.png'), dpi=120)
 
     fig, ax = plt.subplots(figsize=(max(8, 0.45 * len(records)), 5))
-    for i, v in enumerate(['lengthOnly'] + avoiding):
+    for i, v in enumerate(['never'] + avoiding):
         ax.scatter(x + (i - 2) * 0.15, [r[v]['seconds'] for r in records], color=colors[v], label=v, s=20)
     ax.set_yscale('log')
     ax.set_xticks(x)
@@ -232,7 +251,7 @@ def plot(args):
     lines = [f"# Benchmark ({len(records)} trees, {len(errors)} errors)", "",
              "| variant | valid | median length / length-only | best on | median time (s) |",
              "|---|---|---|---|---|"]
-    best = {v: 0 for v in avoiding if v != 'auto'}
+    best = {v: 0 for v in avoiding if v != 'staged'}
     for r in records:
         candidates = {v: r[v]['links'] for v in best if valid(r[v])}
         if candidates:
@@ -240,20 +259,20 @@ def plot(args):
             for v, L in candidates.items():
                 if L <= low * (1 + 1e-4):
                     best[v] += 1
-    for v in ['lengthOnly'] + avoiding:
+    for v in ['never'] + avoiding:
         ok = [r for r in records if valid(r[v])]
-        rel = [r[v]['links'] / r['lengthOnly']['links'] for r in ok]
+        rel = [r[v]['links'] / r['never']['links'] for r in ok]
         lines.append(f"| {v} | {len(ok)}/{len(records)} | {np.median(rel) if rel else float('nan'):.3f} | "
                      f"{best.get(v, '-')} | {np.median([r[v]['seconds'] for r in records]):.1f} |")
     lines += ["", "Valid: converged, 0 KinematicTree collisions in every configuration, node condition "
               "error < 1e-4 (length-only is never meant to avoid collisions).  'best on': trees where "
               "the variant's valid result is shortest (ties within 1e-4 count for each).", "",
-              "| tree | " + " | ".join(['lengthOnly'] + avoiding) + " |", "|---|" + "---|" * (1 + len(avoiding))]
+              "| tree | " + " | ".join(['never'] + avoiding) + " |", "|---|" + "---|" * (1 + len(avoiding))]
     for r in records:
         cells = []
-        for v in ['lengthOnly'] + avoiding:
+        for v in ['never'] + avoiding:
             m = r[v]
-            mark = '' if valid(m) else (' (collides)' if v == 'lengthOnly' else ' ✗')
+            mark = '' if valid(m) else (' (collides)' if v == 'never' else ' ✗')
             cells.append(f"{m['links']:.2f}{mark}")
         lines.append(f"| {r['label']} | " + " | ".join(cells) + " |")
     for r in errors:

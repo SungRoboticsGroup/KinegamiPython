@@ -8,8 +8,9 @@ Usage:
     python measureRecordingOverhead.py [--out DIR] [--workers N]
 
 Trees: the comparison trees seed0 (4 joints), seed1 (5), seed11 (6), seed3
-(7), configurations current + 3 random (seed 7), start='auto'; plus the
-length-only optimization alone (cheap steps, so the worst case relatively).
+(7), configurations current + 3 random (seed 7), collisionCheck='staged'; plus
+the length-only optimization alone ('never': cheap steps, so the worst case
+relatively).  (Before 2026-12-23 the modes were auto and lengthOnly.)
 For each call: process CPU time of the whole call, the recording time it
 reports (run.recordingCpuSeconds, wall run.recordingSeconds), the record's
 size, and whether the result equals the unrecorded one.  Each variant runs
@@ -33,7 +34,7 @@ TREES = {'seed0_4joints': (0, 4, 0.0), 'seed1_5joints': (1, 5, 0.5), 'seed11_6jo
 VARIANTS = {'off': dict(record=False), 'light': dict(checkpointEvery=10 ** 9),
             'every1': dict(checkpointEvery=1), 'every10': dict(checkpointEvery=10),
             'every100': dict(checkpointEvery=100)}
-MODES = ('lengthOnly', 'auto')
+MODES = ('never', 'staged')   # collisionCheck
 
 
 def folderSize(path):
@@ -51,9 +52,7 @@ def runOne(job):
     seed, n, branching = TREES[label]
     tree = randomTree(seed, n, branching)
     configurations = randomConfigurations(tree, 3, seed=7)
-    kwargs = dict(configurations=configurations, checkCollisions=False, **VARIANTS[variant])
-    if mode == 'auto':
-        kwargs.update(avoidCollisions=True, start='auto')
+    kwargs = dict(configurations=configurations, collisionCheck=mode, verifyFinal=False, **VARIANTS[variant])
     wall, cpu = time.perf_counter(), time.process_time()
     result, run = optimizeTreeLength(tree, **kwargs)
     wall, cpu = time.perf_counter() - wall, time.process_time() - cpu

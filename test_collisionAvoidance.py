@@ -1,6 +1,7 @@
 """
 Tests for collision-avoiding link-length optimization
-(dubinsGradientDescent.optimizeTreeLength(..., avoidCollisions=True)).
+(dubinsGradientDescent.optimizeTreeLength, whose collisionCheck defaults to
+'adaptive').
 
 Each result is checked on the tree rebuilt as a KinematicTree, not on the
 optimizer's own numbers: KinematicTree.detectCollisions in every configuration
@@ -47,11 +48,13 @@ def testDirect():
     run ends collision-free, about as short."""
     tree = randomTree(0, 4, 0.0)
     configurations = randomConfigurations(tree, 3, seed=7)
-    short, lengthRun = optimizeTreeLength(tree, checkCollisions=True, configurations=configurations)
+    short, lengthRun = optimizeTreeLength(tree, collisionCheck='never', verifyFinal=True,
+                                          configurations=configurations)
     assert sum(lengthRun.collisions) > 0, "the length-only optimum no longer collides; pick another tree"
     with warnings.catch_warnings():
         warnings.simplefilter('error', RuntimeWarning)      # the collision warning must not fire
-        result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations)
+        result, run = optimizeTreeLength(tree, collisionCheck='always', configurations=configurations)
+    assert run.strategy == 'always' and run.verifySeconds > 0
     smallest = checkValid("seed0 direct", result, run, configurations)
     initial, lengthOnly, avoiding = (tree.totalLength(), short.totalLength(), result.totalLength())
     assert avoiding < initial and avoiding < 1.05 * lengthOnly, (initial, lengthOnly, avoiding)
@@ -64,8 +67,8 @@ def testTwoStage():
     the collision-avoiding run separates the tubes."""
     tree = randomTree(1, 5, 0.5)
     configurations = randomConfigurations(tree, 3, seed=7)
-    short, _ = optimizeTreeLength(tree)
-    result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations)
+    short, _ = optimizeTreeLength(tree, collisionCheck='never')
+    result, run = optimizeTreeLength(short, collisionCheck='always', configurations=configurations)
     smallest = checkValid("seed1 two-stage", result, run, configurations)
     return f"length {short.totalLength():.2f} -> {result.totalLength():.2f}; smallest exact clearance {smallest:.1e}"
 
@@ -73,14 +76,12 @@ def testTwoStage():
 def testSearchFindsBoundary():
     """searchCollisionFree on a length-only run whose result collides: the
     binary search returns a collision-free state followed by a colliding one,
-    in about log2(states) evaluations; the linear search returns the last
-    collision-free state, at or after it."""
+    in about log2(states) evaluations."""
     tree = randomTree(0, 4, 0.0)
     configurations = randomConfigurations(tree, 3, seed=7)
     inequality, _ = clearanceInequality(tree, configurations, DEFAULT_MARGIN_RADII * tree.r)
     lengthRun = optimize_tree(toPathTree(tree), max_iter_before_final_pass=50000)
     binary = searchCollisionFree(lengthRun, inequality, search='binary')
-    linear = searchCollisionFree(lengthRun, inequality, search='linear')
     r = lengthRun.result
 
     class Q:                                        # evaluates the inequality at a recorded state
@@ -94,15 +95,12 @@ def testSearchFindsBoundary():
 
     def free(k):
         return not np.any(inequality(Q(k))[0] < -1e-4)
-    assert binary.index is not None and linear.index is not None
-    assert free(binary.index) and free(linear.index)
+    assert binary.index is not None and free(binary.index)
     later = [k for k in range(binary.index + 1, len(r.q_history)) if r.constraint_error_history[k] < 1e-4]
     assert not free(later[0]), "the binary search's state is not followed by a colliding one"
     assert not free(len(r.q_history) - 1)
-    assert binary.index <= linear.index
     assert binary.evaluations <= np.ceil(np.log2(binary.states)) + 3
-    return (f"{binary.states} states: binary {binary.index} ({binary.evaluations} evaluations), "
-            f"linear {linear.index} ({linear.evaluations})")
+    return f"{binary.states} states: binary {binary.index} ({binary.evaluations} evaluations)"
 
 
 def testPeriodicSearch():
@@ -177,40 +175,71 @@ def testStopAtCollision():
             f"{m} of {n} states, {short.cpu_seconds:.1f} s of {full.cpu_seconds:.1f} s")
 
 
-def testSearchStart():
-    """start='search': collision-free, and the run started from the state the
-    search found."""
+def testAdaptive():
+    """collisionCheck='adaptive' (the default): collision-free, and the run
+    started from the state the search found.  (On seed0 the descent first
+    collides after its last scheduled check, so the length-only run goes to
+    its end, decided by the check there; testStopAtCollision and
+    test_runRecord.testKilledSearchResumes cover stopping part way.)"""
     tree = randomTree(0, 4, 0.0)
     configurations = randomConfigurations(tree, 3, seed=7)
-    result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations, start='search')
-    smallest = checkValid("seed0 search", result, run, configurations)
-    assert run.search.index is not None
+    result, run = optimizeTreeLength(tree, configurations=configurations)
+    smallest = checkValid("seed0 adaptive", result, run, configurations)
+    assert run.collisionCheck == 'adaptive' and run.strategy == 'adaptive' and run.search.index is not None
+    assert run.search.checked[-1] == run.search.states - 1 and run.search.index < run.search.states - 1
     assert run.result.path_length_history[0] < 1.01 * run.search.length     # began there
     return (f"from state {run.search.index}/{run.search.states} (length {run.search.length:.2f}) to "
             f"{run.tree_after.edge_length():.2f}; smallest exact clearance {smallest:.1e}")
 
 
+def testCheckEveryN():
+    """collisionCheck=N: checks every N-th state, stops the length-only run at
+    its first collision too, and finds the same first collision as
+    'adaptive' when N is no coarser than its checks (seed0: N=1)."""
+    tree = randomTree(0, 4, 0.0)
+    configurations = randomConfigurations(tree, 3, seed=7)
+    result, run = optimizeTreeLength(tree, collisionCheck=1, configurations=configurations, record=False)
+    smallest = checkValid("seed0 every1", result, run, configurations)
+    assert run.strategy == 'every1' and 'first collision' in run.search.lengthRun.result.message
+    _, adaptive = optimizeTreeLength(tree, configurations=configurations, record=False)
+    assert run.search.index == adaptive.search.index, (run.search.index, adaptive.search.index)
+    assert run.search.evaluations >= adaptive.search.evaluations
+    return (f"state {run.search.index} ({run.search.evaluations} evaluations; adaptive "
+            f"{adaptive.search.evaluations}); smallest exact clearance {smallest:.1e}")
+
+
+def testCollisionCheckValues():
+    """Values other than the six refuse, before any run."""
+    tree = randomTree(0, 4, 0.0)
+    for bad in ('tree', 'search', 'periodic', 0, -3, True, 2.5, None):
+        try:
+            optimizeTreeLength(tree, collisionCheck=bad, record=False)
+        except ValueError:
+            continue
+        raise AssertionError(f"collisionCheck={bad!r} accepted")
+
+
 def testAutoTwoStage():
-    """start='auto' where two-stage works: one length-only run, then the
+    """collisionCheck='staged' where two-stage works: one length-only run, then the
     collision-avoiding run from its result, valid, and no fallback."""
     tree = randomTree(1, 5, 0.5)
     configurations = randomConfigurations(tree, 3, seed=7)
-    result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations, start='auto')
-    smallest = checkValid("seed1 auto", result, run, configurations)
+    result, run = optimizeTreeLength(tree, collisionCheck='staged', configurations=configurations)
+    smallest = checkValid("seed1 staged", result, run, configurations)
     assert run.strategy == 'twoStage' and len(run.attempts) == 1, run.attempts
     return f"two-stage: links {run.tree_after.edge_length():.3f}; smallest exact clearance {smallest:.1e}"
 
 
 def testAutoFallback():
-    """(slow, about 4 min: run with --slow) start='auto' where two-stage gives
-    up (seed8: the length-only result has tubes through each other): it falls
-    back to the periodic search and returns a valid result from there."""
+    """(slow, about 4 min: run with --slow) collisionCheck='staged' where
+    two-stage gives up (seed8: the length-only result has tubes through each
+    other): it falls back to the adaptive search and returns a valid result from there."""
     tree = randomTree(8, 7, 0.5)
     configurations = randomConfigurations(tree, 3, seed=7)
-    result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations, start='auto')
-    smallest = checkValid("seed8 auto", result, run, configurations)
-    assert [a[0] for a in run.attempts] == ['twoStage', 'search'], run.attempts
-    assert run.strategy == 'search' and run.search.index is not None
+    result, run = optimizeTreeLength(tree, collisionCheck='staged', configurations=configurations)
+    smallest = checkValid("seed8 staged", result, run, configurations)
+    assert [a[0] for a in run.attempts] == ['twoStage', 'adaptive'], run.attempts
+    assert run.strategy == 'adaptive' and run.search.index is not None
     return (f"two-stage gave up ({run.attempts[0][1][:40]}...); from state {run.search.index}: links "
             f"{run.tree_after.edge_length():.3f}; smallest exact clearance {smallest:.1e}")
 
@@ -223,11 +252,11 @@ def testUnrepairableStartGivesUp():
     initial one), and warns that it collides."""
     tree = randomTree(8, 7, 0.5)
     configurations = randomConfigurations(tree, 3, seed=7)
-    short, _ = optimizeTreeLength(tree)
+    short, _ = optimizeTreeLength(tree, collisionCheck='never')
     start = time.time()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
-        result, run = optimizeTreeLength(short, avoidCollisions=True, configurations=configurations)
+        result, run = optimizeTreeLength(short, collisionCheck='always', configurations=configurations)
     seconds = time.time() - start
     r = run.result
     assert not r.converged
@@ -246,8 +275,8 @@ def testUnrepairableStartGivesUp():
 if __name__ == '__main__':
     import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
-    tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testStopAtCollision, testSearchStart,
-             testAutoTwoStage, testUnrepairableStartGivesUp]
+    tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testStopAtCollision, testAdaptive,
+             testCheckEveryN, testCollisionCheckValues, testAutoTwoStage, testUnrepairableStartGivesUp]
     if '--slow' in sys.argv:
         tests.append(testAutoFallback)
     failed = 0
