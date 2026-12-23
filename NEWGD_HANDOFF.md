@@ -1009,6 +1009,63 @@ ran on a less loaded machine than the others, so their times are not
 comparable; part of their speed is real: with margin 0, two-stage succeeds
 where the old margin forced the slower search, seed115 19 s against 236 s.)
 
+## Bigger benchmark: trees of 4-10 joints and gimbal chains of 4-8 (2026-12-23, partial)
+`benchmarkCollisionAvoidance.py --joints 4 10 --first-seed 200 --trees 100`
+(9 workers) and `--chains --joints 4 8 --first-seed 300 --trees 40` (3
+workers), variants never, twoStage, always, adaptive, staged; output
+`save/overnight/2026-12-23/benchmarkTrees/` and `benchmarkChains/`
+(summary.md, lengths.png, times.png, timeVsJoints.png, trees/, runs/).
+Started 00:48; by 06:20, 67 of 100 trees (all of 4-6 joints, 13 of 7, 11
+of 8, 1 of 9) and 28 of 40 chains (all of 4-6, 4 of 7); still running,
+rerun the same command to resume, `--plot` to update.  Times are with
+20-21 processes on 22 threads.
+
+| set | variant | valid | median length / length-only | median time (s) |
+|---|---|---|---|---|
+| trees (67) | never | 16 | 1.000 | 10.9 |
+| | twoStage | 45 | 1.000 | 69 |
+| | always | 65 | 1.061 | 284 |
+| | **adaptive** | **66** | 1.059 | 269 |
+| | staged | 66 | 1.017 | 93 |
+| chains (28) | never | 12 | 1.000 | 27.5 |
+| | twoStage | 26 | 1.000 | 339 |
+| | always | 27 | 1.003 | 625 |
+| | **adaptive** | **28** | 1.001 | 548 |
+| | staged | 28 | 1.000 | 339 |
+
+- Valid: converged, no KinematicTree collisions, node condition < 1e-4,
+  exact flat clearance > -6e-4 r (smallest seen -2.5e-4 r).
+- **adaptive against always:** the same length on 62 of 65 trees where all
+  three are valid (1 shorter, 2 longer) at 0.84x the time; on chains 16 of
+  27 the same, 5 shorter, 6 longer, 0.83x the time.  **staged** is shorter
+  than adaptive on 25 trees and 13 chains and never much longer (2 trees),
+  at 0.48x (trees) / 0.80x (chains) adaptive's time: total valid length
+  2078.5 against 2393.7 on those 65 trees (13% less).
+- **Time against joints** (timeVsJoints.png): medians for adaptive 38, 135,
+  290, 457, 866 s at 4-8 joints; length-only 2-25 s.  Roughly 2x per joint.
+- **Failures**, each looked at in its record:
+  - seed283 (always) and seed242 (every strategy): the start tree already
+    overlaps deeply in the fourth configuration (-1.43 r and -1.73 r: tubes
+    through each other in a random configuration of the tree as given), so
+    a collision-avoiding run from it cannot recover (FeasibleWithin gives
+    up).  On seed283 the length-only descent leaves the overlap and
+    adaptive succeeds from state 181; on seed242 no state of the descent is
+    collision-free, so adaptive falls back to 'always' and gives up too.
+    `randomConfigurations` does not require the start to be collision-free
+    in each configuration (parameterSweep's `findCollisionFreeConfigs`
+    does); whether the benchmark should, or use `ignoreInitialOverlaps`,
+    is open.
+  - chain323 (always): diverged (path length 1104 > 2x initial 505.6),
+    returned its shortest feasible state, 453.0, collision-free but 2.7x
+    adaptive's 165.4.
+- **Chains:** the length-only result already collides on 16 of 28; the
+  collision-avoiding results are within a few % of it except 'always',
+  which ends 1.3-2.7x longer on 5 chains.  On chains the first 30-190
+  states of every length-only descent miss the node conditions (see the
+  adaptive-schedule section).  The effect of the pinned leaf waypoint of a
+  gimbal chain (`toPathTree` pins leaf waypoints) on the length was not
+  measured: it would need a run with that waypoint left free.
+
 ## Local minima on seed5 and seed8 (`localMinimaStudy.py`, 2026-12-23; a study only)
 Do other starts reach PSO's basin (21.95 / 27.03)?  Starts: the tree's own
 variables plus Gaussian noise of standard deviation 1e-2, 3e-2, 1e-1 (run
