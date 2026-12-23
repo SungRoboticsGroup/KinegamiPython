@@ -4,12 +4,13 @@ Compare ways of optimizing link length on random trees, each checked for validit
     length only   optimizeTreeLength(tree): no collision checking
     two-stage     length only first, then optimizeTreeLength(result, avoidCollisions=True)
     direct        optimizeTreeLength(tree, avoidCollisions=True)
-    search        optimizeTreeLength(tree, avoidCollisions=True, start='search'): length only,
-                  then a binary search of its states for a collision-free one, and the
-                  collision-avoiding run from there
+    search        optimizeTreeLength(tree, avoidCollisions=True, start='search', search='binary'):
+                  length only, then a binary search of its states for a collision-free one,
+                  and the collision-avoiding run from there
     periodic      the same with search='periodic': forward along the descent, checking
                   whenever any point could have moved 2r since the last check, then a
-                  binary search back to it, for the first collision
+                  binary search back to it, for the first collision (the default search;
+                  the length-only run stops at that collision, stopAtCollision)
 
 Usage:
     python compareCollisionAvoidance.py [tree labels ...] [--configs N] [--seed S] [--round-ends] [--out DIR]
@@ -114,7 +115,7 @@ def main():
 
         start = time.time()
         result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations,
-                                         start='search', flatEnds=FLAT)
+                                         start='search', search='binary', flatEnds=FLAT)
         found = run.search
         where = ("none collision-free" if found.index is None else
                  f"state {found.index}/{found.states}, length {found.length:.2f}")

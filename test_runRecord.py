@@ -107,6 +107,39 @@ def testKilledRunResumes():
     return "; ".join(out) + "; identical results"
 
 
+def testKilledSearchResumes():
+    """start='search' stops its length-only run at the first collision (a
+    Custom stopping rule with state of its own).  With that run cut off part
+    way and resumed, the rule's checkpointed state carries over: the run
+    stops at the same step, and the search finds the same state, which the
+    search stage's fingerprint (q_initial included) confirms by loading its
+    finished run.  (seed108, 4 joints; round ends, to keep it quick.)"""
+    tree = randomTree(108, 4, 0.7)
+    configurations = randomConfigurations(tree, 3, seed=7)
+    result, run = optimizeTreeLength(tree, avoidCollisions=True, configurations=configurations, start='search',
+                                     flatEnds=False, checkpointEvery=5)
+    view = loadRun(run.record)
+    short = view.stages['lengthOnly'].run().result
+    assert 'first collision' in short.message and set(view.stages) == {'lengthOnly', 'search'}
+    copy = run.record + '_killed'
+    shutil.copytree(run.record, copy)
+    os.remove(os.path.join(copy, 'done.json'))
+    os.remove(os.path.join(copy, 'lengthOnly', 'run.pkl'))
+    steps = os.path.join(copy, 'lengthOnly', 'steps.rec')
+    with open(steps, 'r+b') as f:
+        f.truncate(int(os.path.getsize(steps) * 0.6) + 5)
+    _, resumed = resumeRun(copy)
+    stages = dict(loadRun(copy).done['stages'])
+    assert stages['lengthOnly'].startswith('resumed from step') and stages['search'] == 'loaded', stages
+    again = loadRun(copy).stages['lengthOnly'].run().result
+    assert again.message == short.message and again.resumed_from_step > 0
+    assert np.array_equal(np.array(again.q_history), np.array(short.q_history))
+    assert resumed.search.index == run.search.index and resumed.search.checked == run.search.checked
+    assert np.array_equal(resumed.result.q_final, run.result.q_final)
+    return (f"length-only stopped after {len(short.q_history)} states, {stages['lengthOnly']}; "
+            f"search state {run.search.index} again")
+
+
 def testOtherCallRefused():
     """A record directory of another call is not reused."""
     tree, configurations, result, run = recorded()
@@ -150,7 +183,7 @@ def testGivenStart():
 
 if __name__ == '__main__':
     tests = [testRecordContents, testRerunLoads, testKilledRunResumes, testOtherCallRefused, testNoRecord,
-             testGivenStart]
+             testGivenStart, testKilledSearchResumes]
     failed = 0
     for test in tests:
         start = time.time()

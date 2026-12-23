@@ -21,8 +21,8 @@ import warnings
 import numpy as np
 
 from dubinsGradientDescent import (DEFAULT_FEASIBLE_WITHIN, DEFAULT_MARGIN_RADII, clearanceInequality,
-                                   optimizeTreeLength, searchCollisionFree, toPathTree)
-from dubins_gd import optimize_tree
+                                   optimizeTreeLength, searchCollisionFree, stopAtFirstCollision, toPathTree)
+from dubins_gd import DEFAULT_STOPPING, optimize_tree
 from test_dubinsGradientDescent import randomTree
 from test_tubeClearance import randomConfigurations, smallestFlatClearances
 
@@ -147,6 +147,36 @@ def testPeriodicSearch():
             f"evaluations ({len(checks)} checks, {periodic.unguardedSteps} unguarded steps); binary: none")
 
 
+def testStopAtCollision():
+    """The periodic search's walk, run while the length-only run goes
+    (stopAtFirstCollision), stops that run at its first collision and finds
+    the same state, with the same checks, as the walk over the whole run
+    afterwards, without checking any state twice; and a fresh walk over the
+    stopped run (as when its stage is loaded from a record) agrees too.  On
+    seed5, whose start collides."""
+    tree = randomTree(5, 6, 0.3)
+    configurations = randomConfigurations(tree, 3, seed=7)
+    inequality, clearance = clearanceInequality(tree, configurations, DEFAULT_MARGIN_RADII * tree.r)
+    full = optimize_tree(toPathTree(tree), max_iter_before_final_pass=50000)
+    after = searchCollisionFree(full, inequality, search='periodic', clearance=clearance)
+    rule, schedules = stopAtFirstCollision(inequality, 1e-4, clearance)
+    short = optimize_tree(toPathTree(tree), max_iter_before_final_pass=50000, stopping=(rule,) + DEFAULT_STOPPING)
+    assert len(schedules) == 1 and 'first collision' in short.result.message and not short.result.converged
+    during = searchCollisionFree(short, inequality, search='periodic', clearance=clearance, schedule=schedules[0])
+    fresh = searchCollisionFree(short, inequality, search='periodic', clearance=clearance)
+    for other in (during, fresh):
+        assert other.index == after.index and np.array_equal(other.q, after.q)
+        assert other.checked == after.checked and other.evaluations == after.evaluations
+        assert other.unguardedSteps == after.unguardedSteps
+    n, m = len(full.result.q_history), len(short.result.q_history)
+    assert m < n / 5, (m, n)
+    for k in range(m - 1):                          # the same descent up to the stop
+        if k < len(short.result.alpha_history):
+            assert np.array_equal(short.result.q_history[k], full.result.q_history[k])
+    return (f"state {after.index} found either way ({after.evaluations} evaluations); length-only stopped after "
+            f"{m} of {n} states, {short.cpu_seconds:.1f} s of {full.cpu_seconds:.1f} s")
+
+
 def testSearchStart():
     """start='search': collision-free, and the run started from the state the
     search found."""
@@ -216,7 +246,7 @@ def testUnrepairableStartGivesUp():
 if __name__ == '__main__':
     import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
-    tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testSearchStart,
+    tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testStopAtCollision, testSearchStart,
              testAutoTwoStage, testUnrepairableStartGivesUp]
     if '--slow' in sys.argv:
         tests.append(testAutoFallback)

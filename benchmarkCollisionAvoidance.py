@@ -14,9 +14,13 @@ seed 7), it runs, each checked on the tree rebuilt as a KinematicTree:
     lengthOnly   optimizeTreeLength(tree)                       (no collision checking)
     twoStage     lengthOnly, then optimizeTreeLength(result, avoidCollisions=True)
     direct       optimizeTreeLength(tree, avoidCollisions=True)
-    periodic     optimizeTreeLength(tree, avoidCollisions=True, start='search', search='periodic')
+    periodic     optimizeTreeLength(tree, avoidCollisions=True, start='search', search='periodic'):
+                 the length-only descent up to its first collision (where the run stops,
+                 stopAtCollision), then the collision-avoiding run from there
     auto         start='auto': twoStage if it converges, otherwise periodic (derived from
-                 those two runs, which are exactly the runs start='auto' makes)
+                 those two runs: start='auto' searches its whole length-only run afterwards,
+                 which finds the same state; its time is twoStage's plus periodic's less
+                 periodic's shortened length-only run)
 
 Checks per result: total link length; time (wall, single-threaded BLAS); converged and
 the stop message; node condition error on the returned PathTree; the smallest exact
@@ -133,17 +137,20 @@ def runTree(seed, out, flatEnds=True, maxViolation=None):
         found = run.search
         record['periodic'].update(searchIndex=found.index, searchStates=found.states,
                                   searchLength=None if found.index is None else float(found.length),
-                                  searchEvaluations=found.evaluations, unguardedSteps=found.unguardedSteps)
+                                  searchEvaluations=found.evaluations, unguardedSteps=found.unguardedSteps,
+                                  searchLengthSeconds=float(found.lengthRun.cpu_seconds),
+                                  searchLengthStates=len(found.lengthRun.result.q_history))
         save('periodic', result)
 
-        # start='auto' = twoStage if it converged, else periodic (whose own
-        # length-only run is the same run as twoStage's)
+        # start='auto' = twoStage if it converged, else periodic (the same
+        # search result, found afterwards along twoStage's length-only run)
         two = record['twoStage']
         if two['converged']:
             record['auto'] = dict(two, strategy='twoStage')
         else:
             record['auto'] = dict(record['periodic'], strategy='periodic',
-                                  seconds=two['seconds'] + record['periodic']['seconds'] - lengthSeconds)
+                                  seconds=two['seconds'] + record['periodic']['seconds']
+                                  - record['periodic']['searchLengthSeconds'])
     except Exception:
         record['error'] = traceback.format_exc()
     return record

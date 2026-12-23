@@ -52,7 +52,7 @@ import numpy as np
 
 from dubins_gd import recording
 from dubins_gd.path_optimizer import TreeModel, optimize_tree
-from dubins_gd.stopping import to_spec
+from dubins_gd.stopping import Custom, to_spec
 
 DEFAULT_RECORD_ROOT = os.environ.get('KINEGAMI_RUN_DIR', os.path.join('save', 'runs'))
 DEFAULT_CHECKPOINT_EVERY = 10     # measureRecordingOverhead.py: every step costs about the same CPU, twice the disk
@@ -85,7 +85,9 @@ def _jsonable(value):
     if isinstance(value, dict):
         return {str(k): _jsonable(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        if value and all(type(v).__module__ == 'dubins_gd.stopping' for v in value):
+        if value and all(type(v).__module__ == 'dubins_gd.stopping' or
+                         (isinstance(v, tuple) and v[:1] == ('Custom',)) for v in value):
+            value = tuple(Custom(None, v[1]) if isinstance(v, tuple) else v for v in value)
             return to_spec(value)
         return [_jsonable(v) for v in value]
     if isinstance(value, (np.floating, np.integer)):
@@ -192,6 +194,8 @@ class Recorder:
         loadRun rebuild the model and clearance."""
         folder = os.path.join(self.directory, name)
         spec = {k: v for k, v in kwargs.items() if k != 'inequality'}
+        if 'stopping' in spec:      # a caller's Custom rule (a closure) is kept by its label
+            spec['stopping'] = tuple(('Custom', r.name) if isinstance(r, Custom) else r for r in spec['stopping'])
         fingerprint = _fingerprint({'pathTree': _treeKey(pathTree), 'kwargs': spec,
                                     'q_initial': q_initial, 'clearance': clearanceOptions})
         steps = os.path.join(folder, 'steps.rec')

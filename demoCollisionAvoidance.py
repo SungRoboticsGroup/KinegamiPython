@@ -1,7 +1,9 @@
 """
 Collision-avoiding link-length optimization (dubinsGradientDescent.optimizeTreeLength
-with avoidCollisions=True) on one of test_tubeClearance's random trees, next to the
-length-only optimization, with checks of the results and figures.
+with avoidCollisions=True, start='search': the periodic search, which follows the
+length-only descent to its first collision and optimizes with collision avoidance from
+there) on one of test_tubeClearance's random trees, next to the length-only optimization,
+with checks of the results and figures.
 
 Usage:
     python demoCollisionAvoidance.py [tree label] [--configs N] [--seed S]
@@ -99,7 +101,7 @@ def main():
           f"{len(configurations)} configurations\n")
     results = {}
     for name, kwargs in [('lengthOnly', {}),
-                         ('avoiding', dict(avoidCollisions=True, configurations=configurations))]:
+                         ('avoiding', dict(avoidCollisions=True, configurations=configurations, start='search'))]:
         t = time.time()
         result, run = optimizeTreeLength(tree, **kwargs)
         results[name] = (result, run)

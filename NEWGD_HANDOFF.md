@@ -10,9 +10,10 @@ Open problems: "Known issues" and "Next steps" at the end.
 ## Where the source is
 - Repository: https://github.com/SungRoboticsGroup/DubinsPathOptimization
 - **Here it is the git submodule `external/DubinsPathOptimization`**
-  (pinned at `9668650`, the NewGD branch `inequality-constraints`:
+  (pinned at `f1cfe17`, the NewGD branch `inequality-constraints`:
   inequality constraints, giving up on unreachable feasible sets, starting
-  from a recorded state, recording and resuming; pushed 2026-12-22, not
+  from a recorded state, recording and resuming, the `Custom` stopping
+  rule; pushed 2026-12-22, not
   merged into NewGD's `main`; push it before pushing a KinegamiPython commit
   that pins a newer commit of it), installed into `.venv` in editable mode as the
   package `dubins_gd` (`requirements.txt` has
@@ -362,6 +363,25 @@ close up with KinematicTree's verdict on it.  What was found:
   continues to the first collision-free check.  On seed5 that finds state
   59 (collision-free between a colliding start and later collisions),
   which only the linear scan found before (540 evaluations, 37 s).
+- **Periodic search during the length-only run (`stopAtCollision`,
+  2026-12-22, user):** `search='periodic'` is now the default for
+  `start='search'`, and by default the length-only run stops at its first
+  collision instead of finishing first.  The walk is a `PeriodicSchedule`
+  fed one recorded state at a time; `stopAtFirstCollision` wraps it in a
+  NewGD `Custom` stopping rule (first in the tuple, so it sees every
+  state), whose checkpointed state lets a killed run resume and stop at the
+  same step.  `searchCollisionFree(..., schedule=)` continues the same walk
+  after the run (the binary search between the last two checks needs the
+  recorded states), so no state is checked twice, and the state found is
+  the one the walk over the whole run finds (`testStopAtCollision`: same
+  state, checks and evaluation count; a fresh walk over the stopped run, as
+  when its stage is loaded from a record, agrees too).  seed5: the
+  length-only run stops after 67 of 909 states (4.3 s instead of 17 s),
+  state 59 either way.  `start='auto'` still runs the whole length-only
+  run (two-stage starts from its optimum) and searches it afterwards;
+  `stopAtCollision=True` is refused there and with the other searches.
+  `run.search.lengthRun` is then the shortened run (not converged, its
+  message says where it stopped).
 - **Combined strategy (`start='auto'`, not the default):** one length-only
   run; two-stage from its result rebuilt as a tree (with a clearance built
   on that tree); if that gives up, the periodic search along the same
@@ -522,7 +542,7 @@ seed100 (`save/overnight/fragility/fragility.png`, `results.jsonl`):
   most contacts) may matter more than the margin.
 
 ### Rerun with the current defaults (2026-12-22, evening)
-`save/fragility/` (`fragility.png`, `results.jsonl`, run records in
+`save/fragility/` (`fragility_tree.png`, `results.jsonl`, run records in
 `runs/`); the perturbed starts now run at the default margin, 0.  All 36
 runs converged and are valid (exact clearance >= -6.8e-5 r).
 - seed5 is still bistable in the margin: 0 and 1e-4 r give 40.106/40.107,
@@ -658,12 +678,16 @@ writing):
   the record (seed3 auto: 8.3 vs 4.5 MB), hence the default 10.  (Total
   CPU per call varied up to 2x between processes on the loaded machine, so
   the exclusion is checked by construction, not by totals.)
-- Tests: `test_runRecord.py` (6), NewGD `tests/test_recording.py` (9).
+- Tests: `test_runRecord.py` (7), NewGD `tests/test_recording.py` (12).
 - A `q_initial` passed to `optimizeTreeLength` (through `optimize_tree`'s
   keyword arguments) starts the stages that start from the given tree
   (lengthOnly, direct, single); until 2026-12-22 evening it reached
   `optimize_tree` twice (a TypeError, with or without recording;
   `test_runRecord.testGivenStart`).
+- A `Custom` stopping rule (a closure) in a stage's arguments is recorded
+  by its label (`('Custom', name)`) in `start.pkl` and the fingerprint;
+  `resumeRun` rebuilds it by rerunning the call
+  (`test_runRecord.testKilledSearchResumes`).
 
 ## Clearance accuracy: geometry, sampling, end caps and the error budget (2026-12-22)
 Written to be reusable as a paper appendix.  Code: `tubeClearance.py`
@@ -853,11 +877,19 @@ In the order planned:
 1. Done 2026-12-22: the benchmark, comparison and fragility reruns with
    the current defaults (`save/benchmark_maxviol0.01/`, `save/compare/`,
    `save/fragility/`).
-2. **Default strategy:** decide from (1) whether `start='auto'` becomes the
-   default (on the rerun benchmark: valid on 25/25, shortest within 0.01 on
-   23, median 18 s, the cheapest collision-avoiding strategy), and
-   whether to return the length-only result when it already passes
-   KinematicTree's check (cheap: one detectCollisions per configuration).
+2. **Default strategy** (user, 2026-12-22): `start` stays `'tree'` for now.
+   `start='auto'` gives the best results (on the 25-tree benchmark at
+   round ends: shortest within 0.01 on 22, at 0.69x the time of `'tree'`;
+   keeping the length-only result when it passes KinematicTree's check
+   would make that 24, `save/strategy/candidates.md`), but how much better
+   depends strongly on the tree, and when two-stage works it engages with
+   few collisions.  While the methods are developed, test mostly with the
+   periodic search (`start='search'`, stopping the length-only run at its
+   first collision), which engages with collisions consistently: within
+   0.01 of direct on 23 of 25 trees at 0.79x its time (before early
+   stopping).  No separate KinematicTree check is added to the strategy:
+   the clearance itself is being made to match KinematicTree (flat ends,
+   end-to-end contacts).  Revisit the default once that is done.
 3. **Flat end caps** are the default (user, 2026-12-22).  Next: the true
    distance between flat-ended solids where two ends meet, instead of the
    one-sided max(d1, d2), which would replace the end-to-end exemption.
@@ -868,9 +900,12 @@ In the order planned:
    PSO to try to escape to a lower one.
 6. **NewGD:** merge `inequality-constraints` into NewGD's `main` (after
    review; both branches are pushed).
-7. Smaller items: a retention policy for `save/runs/`; checking collisions
-   during the length-only run instead of afterwards (the periodic search
-   would save 3-7 s per call); per-pair evaluation cost.
+7. Smaller items: a retention policy for `save/runs/`; per-pair
+   evaluation cost.  (Checking collisions during the length-only run: done,
+   `stopAtCollision`.)  The periodic search's unguarded single steps (a
+   point moving more than 2r in one step, about one per descent) could hide
+   a pass-through; capping the length-only run's step while the rule runs
+   would remove them.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python
