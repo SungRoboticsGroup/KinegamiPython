@@ -255,30 +255,49 @@ close up with KinematicTree's verdict on it.  What was found:
     B flat), d2 the other way round; for a windowed pair d2 alone (the cut
     part round); then it lets parts touch end to end (closest points within
     r of an end of each) unless their end discs cross.
-  - `TreeClearance(flatEnds=True)` computes that max(d1, d2) where the round
-    closest point is at a physical end with the other part beyond its plane
-    (elsewhere the round value is exact), for pairs within 2r: the distance
-    to a polyline tube with flat ends = the smallest of the distances to its
-    end discs (planar), to its sides (perpendicular feet strictly inside
-    segments, the end segments reaching the exact end planes) and to its
-    interior vertices whose region holds the point (the end balls, the
-    caps, left out); minimized over the other center line near the contact
-    (grid refinement).  max(round, flat), so never below round.  Gradient by
-    the envelope theorem, with disc points rigid on the end frames.  The
-    end-to-end exemption is not modelled (conservative).
-  - Validated (`test_tubeClearance.py`): against KinematicTree's measure
-    with exact flat-ended distances (dense surface sampling): 87 separated
-    pairs within -5.7e-3..+3.6e-3 r; 208/209 verdicts agree with
-    KinematicTree (the 1 is its end-to-end exemption); gradients to 1.1e-5
-    (one-sided at variable bounds: the shortened trees have zero-length
-    pieces, and below their bound the polyline gets reversed slivers);
-    continuity along random lines in q (`plotFlatEndsContinuity.py`,
-    `save/overnight/flatEndsContinuity.png`).  Speed: 2-15x the round
-    evaluation.
-  - Known limit: near the end of an arc of radius r (the Dubins radius
-    equals the tube radius) the true outer wall lies in the end plane while
-    the polyline tube ends at the disc; the clearance can be ~2e-3 r high
-    there (+1.8e-3 seen once).
+  - `TreeClearance(flatEnds=True)` computes that max(d1, d2) in closed form
+    (`flatEndDistance.py`, rewritten 2026-12-22): the signed distance from a
+    point to the true flat-ended tube (its arcs, straight and end discs, no
+    polylines), minimized over the whole of the other center line, for all
+    pairs at once.  Computed for pairs within 2r where it can differ from the
+    round clearance (a closest point at a physical end with the other part
+    beyond its plane, or a center line inside the other solid); elsewhere the
+    round value is used.  max(round, flat), so never below round.  Inside a
+    solid it is minus the depth to the nearest surface, end discs included,
+    so it is continuous as a center line passes through an end disc.
+    Gradient by the envelope theorem, with disc points (and the tube's own
+    end points) rigid on the end frames.
+  - It replaces a version measured on the polylines, which searched only near
+    the round contact (a closer place elsewhere along the tubes could have
+    been missed), jumped by r where a center line passed through an end
+    disc, and took 15x the round evaluation (median over the 25 benchmark
+    two-stage results; now 2.0x, at most 3.1x).
+  - Validated (`test_tubeClearance.py`, `plotFlatEndAccuracy.py`,
+    `save/flatEnds/accuracy.png`): the distance against an independent
+    closed form to 7e-15 (`testFlatDistance`); 515 pairs of the test trees
+    within -2.4e-6..+4.5e-5 r of KinematicTree's measure with exact
+    flat-ended distances, inside the budget's chord + parallel (4.7e-4 r);
+    208/209 verdicts agree with KinematicTree (the 1 is its end-to-end
+    exemption); gradients to 1.5e-6; continuity along lines in q
+    (`plotFlatEndsContinuity.py`, `save/flatEnds/continuity.png`).
+  - **The -5.7e-3..+3.6e-3 r error reported before was the test's, not
+    `flatEnds`'s:** the sampled reference took its end tangents from
+    first-order differences, which tilted its end discs by half a sample
+    angle (up to 6e-3 r).  With second-order ones it is never below the exact
+    value and converges to it.  The "arc-end limit" (~2e-3 r near the end of
+    an arc of radius r) was the same artefact.  Against the exact measure the
+    old polyline version was optimistic by at most 2.7e-4 r on 10392
+    separated pairs of the benchmark trees.
+  - **The end-to-end exemption is not modelled, and need not be:** on the 100
+    saved trees of the first flat benchmark (length-only, two-stage, direct,
+    periodic) KinematicTree exempts 39 of 532 overlapping pairs, and no tree
+    has only exempt overlaps, so modelling it would not have changed the
+    validity of any result.  It is also a yes/no rule (a jump), unsuited to
+    a gradient.
+  - Comparing with KinematicTree on saved trees: links with a turn below
+    `LinkCSC`'s `EPSILON` lose it, which shifts KinematicTree's windows (up
+    to 8.5e-3 r in a windowed pair's clearance, conservative in all 125
+    pairs seen); rebuild such links with `EXACT_LINK_EPSILON` first.
   - **Kinegami finding:** its link sdf (`LinkCSC.sdf`,
     `sdf_torus_section_flat_ended`) underestimates distances outside a bend:
     seed11_6joints_shortened, config 1, Link 9's end point vs Link 6: true
@@ -622,11 +641,10 @@ line to the other part as a flat-ended solid, less the first part's radius
 their end discs cross.  The default clearance is round-ended (each end is a
 hemisphere), a lower bound on KinematicTree's measure: conservative, and
 smooth.  Round caps set 79% of the contacts of collision-avoiding results on
-the benchmark trees.  `flatEnds=True` measures as KinematicTree does
-(one-sided max(d1, d2), with the end disc, the tube's side and the end's
-vertex as the closest feature), except that the end-to-end exemption is not
-modelled (conservative); it is optional and off by default (7.5x slower,
-and its own approximation error is not in the budget below).
+the benchmark trees.  `flatEnds=True` (optional) measures as KinematicTree
+does, with closed-form distances to the true flat-ended solids
+(`flatEndDistance.py`), except that the end-to-end exemption is not modelled
+(conservative).
 
 **Sampling** (spacing h; `optimizeTreeLength`'s default is derived from
 the error budget below, `defaultSpacing`: r/20 at the defaults;
@@ -693,18 +711,20 @@ alpha between them, are then covered).  At the defaults h_max = r/19.6, so
 h = r/20, and the budget is 5.79e-4 r of the 6e-4 r allowed.
 
 `optimizeTreeLength` checks the budget before a collision-avoiding run (the
-nominal spacing; also warns when m > tau, and that flat ends are outside
-the budget) and after it, with the largest spacing actually present in the
+nominal spacing; also warns when m > tau) and after it, with the largest
+spacing actually present in the
 final state (`TreeClearance.largestSpacing`; `run.clearanceBudget`).
 
 **Observed.**  At r/20 the sampled clearance was optimistic by up to
 1.8e-4 r over 316 contacts of 71 valid benchmark results (the chord term
 dominates); with margin 0 and c = 1e-4, seed8 ended at -1.1e-4 r (one
-KinematicTree collision).  Not in the budget: the flat-end clearance's own
-error (-5.7e-3 to +3.6e-3 r against an exact flat-ended measure in
-`testFlatEnds`), and KinematicTree's own measure (LinkCSC's sdf
-underestimates distances outside bends, which makes it stricter, not
-looser).
+KinematicTree collision).  Flat ends are covered: a flat-ended value has
+neither sampling term (distances to true arcs, and every interval between
+samples that could hold the minimum is searched: a sample is at most
+h^2 / (4r) above a minimum it brackets at contact), and elsewhere the round
+clearance is used; observed at most 7.3e-5 r optimistic.  Not in the budget:
+KinematicTree's own measure (LinkCSC's sdf underestimates distances outside
+bends, which makes it stricter, not looser).
 
 **Alternative studied: refinement onto the true center lines** (commit
 ff7a6f50, kept on the branch `clearance-refinement` with its measurement
@@ -763,13 +783,12 @@ Gradient-descent integration only; Kinegami's own known issues are in
   and gradient descent ends at 10.24; seed101's two-stage was pushed from
   19.99 into a minimum at 32.3.  `start='auto'` also never returns the
   length-only result as it is, even when it passes KinematicTree's check.
-- **Flat end caps are not ready to be the default** (`flatEnds=True`):
-  7.5x slower (median), two-stage gives up more often with them, their own
-  approximation error (-5.7e-3 to +3.6e-3 r in `testFlatEnds`) is outside
-  the error budget, KinematicTree's end-to-end exemption is not modelled,
-  and they are measured on the polylines, so a later spacing change would
-  need their error rechecked (seed103's flat overlap was a sampling bug,
-  fixed: see "Flat end caps in optimization").
+- **Flat end caps are not the default yet** (`flatEnds=True`).  Their
+  accuracy is settled (inside the error budget) and an evaluation costs 2x
+  the round one; what remains is judging them on whole optimization runs
+  with the current defaults.  KinematicTree's end-to-end exemption is not
+  modelled (conservative; it decided no result on 100 trees, see "Collision
+  avoidance").
 - **Evaluation cost** is mostly fixed per pair (k-d queries, preparing each
   object per configuration), so coarser sampling saves little; the error
   budget fixes the spacing at r/20 anyway.
@@ -782,7 +801,7 @@ Gradient-descent integration only; Kinegami's own known issues are in
   benchmark's 100 calls took 167 MB); nothing deletes old ones (the test
   scripts' temporary records are deleted at exit).
 - **The error budget leaves out** one second-order term (the near-parallel
-  search drifting by about alpha h / 2) and anything flat ends add; the
+  search drifting by about alpha h / 2); the
   rounding of the default spacing to r/N covers the former at the defaults.
 
 ## Next steps
@@ -795,10 +814,9 @@ In the order planned:
    23, median 18 s, the cheapest collision-avoiding strategy), and
    whether to return the length-only result when it already passes
    KinematicTree's check (cheap: one detectCollisions per configuration).
-3. **Flat end caps:** bound their approximation error for the budget,
-   model the end-to-end exemption,
-   find out why two-stage gives up more often with them, and speed up the
-   per-pair work; then decide the default.
+3. **Flat end caps:** rerun the benchmark with them on the current defaults
+   (`save/flatEnds/benchmark/`), see whether two-stage still gives up more
+   often, then decide the default.
 4. **Many more trees** (larger and more varied benchmarks) to understand
    where gradient descent does well and badly.
 5. **PSO with gradient descent:** deferred (user, 2026-12-22) until (1)-(4).

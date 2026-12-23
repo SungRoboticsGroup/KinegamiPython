@@ -30,7 +30,8 @@ from scipy.spatial import cKDTree
 
 from KinematicTree import *
 from LinkCSC import LinkCSC
-from dubinsGradientDescent import fromPathTree, optimizeTreeLength
+from dubinsGradientDescent import clearanceErrorBudget, fromPathTree, optimizeTreeLength
+from flatEndDistance import Piece, Tubes, distance, minimizeOverCenterLines
 from tubeClearance import buildTreeClearance, bodyTransforms, checkedPairs
 from test_dubinsGradientDescent import randomTree
 
@@ -179,7 +180,9 @@ def tubeSurfaceSamples(tube, spacing, spokes=96, discRings=12):
     line = tube.interpolate(density=1 / spacing)
     if len(line) < 2:
         return line
-    t = np.gradient(line, axis=0)
+    # second order at the ends too: first-order differences there tilt the end
+    # discs by half a sample angle (up to 6e-3 r at r/80)
+    t = np.gradient(line, axis=0, edge_order=2 if len(line) > 2 else 1)
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-300)
     n = np.cross(t[0], [1.0, 0, 0] if abs(t[0][0]) < 0.9 else [0, 1.0, 0])
     n /= np.linalg.norm(n)
@@ -439,6 +442,61 @@ def testFlatReference():
             f"{roundOnly} overlap with round ends only")
 
 
+def flatDistance(prims, radius, X):
+    """The distance from points X to a flat-ended tube around prims, written
+    independently of flatEndDistance: exact outside; inside, minus the depth
+    to the sides and the two end discs."""
+    X = np.atleast_2d(X)
+    prims = [p for p in prims if p.length > 1e-12]
+    side, disc, ends = np.full(len(X), np.inf), np.full(len(X), np.inf), np.full(len(X), np.inf)
+    for k, p in enumerate(prims):
+        if isinstance(p, Segment):
+            t = (p.b - p.a) / p.length
+            along = (X - p.a) @ t
+            within = (along >= 0) & (along <= p.length)
+            tangents = t, t
+        else:
+            u = X - p.c
+            phi = np.arctan2(u @ p.e2, u @ p.e1)
+            within = (phi >= min(p.a0, p.a1)) & (phi <= max(p.a0, p.a1))
+            tangents = [np.sign(p.a1 - p.a0) * (np.cos(a) * p.e2 - np.sin(a) * p.e1) for a in (p.a0, p.a1)]
+        side = np.where(within, np.minimum(side, p.distance(X) - radius), side)
+        for e, (s, n) in enumerate(zip((0.0, p.length), tangents)):
+            rel = X - p.at(s)
+            axial = rel @ n
+            rho = np.linalg.norm(rel - np.outer(axial, n), axis=1)
+            d = np.hypot(axial, np.maximum(rho - radius, 0))
+            disc = np.minimum(disc, d)
+            if (k, e) in ((0, 0), (len(prims) - 1, 1)):
+                ends = np.minimum(ends, d)
+    return np.where(side < 0, np.maximum(side, -ends), np.minimum(side, disc))
+
+
+def exactFlatMeasure(tubeX, tubeY, keep=None):
+    """KinematicTree.collision's measure (max(d1, d2), or d2 alone for a
+    windowed pair) with exact flat-ended distances to Kinegami's own arcs and
+    straights: dense samples of each center line, the best refined by bounded
+    1-D minimization."""
+    def oneSided(primsRound, radiusRound, primsFlat, radiusFlat):
+        best = np.inf
+        for p in primsRound:
+            if p.length <= 1e-12:
+                continue
+            n = max(5, int(np.ceil(p.length / (radiusRound / 100))) + 1)
+            s = np.linspace(0, p.length, n)
+            d = flatDistance(primsFlat, radiusFlat, p.at(s))
+            best = min(best, d.min())
+            for i in np.argsort(d)[:3]:
+                best = min(best, minimize_scalar(lambda x: flatDistance(primsFlat, radiusFlat, p.at(x))[0],
+                                                 bounds=(s[max(0, i - 1)], s[min(n - 1, i + 1)]), method='bounded',
+                                                 options={'xatol': 1e-11}).fun)
+        return best - radiusRound
+    X, Y = centerLine(tubeX), centerLine(tubeY)
+    if keep is not None:
+        return oneSided(clip(Y, *keep), tubeY.r, X, tubeX.r)
+    return max(oneSided(X, tubeX.r, Y, tubeY.r), oneSided(Y, tubeY.r, X, tubeX.r))
+
+
 def exactKinegamiMeasure(tubeX, tubeY, spacing=None):
     """KinematicTree.collision's measure for a pair without a window,
     max(d1, d2), with exact flat-ended distances instead of its sdfs (its
@@ -452,15 +510,74 @@ def exactKinegamiMeasure(tubeX, tubeY, spacing=None):
     return max(d1, d2)
 
 
+def testFlatDistance():
+    """flatEndDistance against flatDistance (the independent formula) on random
+    tubes of arcs and straights: distances and minima over center lines to
+    rounding, normals against finite differences, and continuity (moving a
+    point changes its distance by at most the motion, also through end discs)."""
+    rng = np.random.default_rng(3)
+
+    def randomTube():
+        R = np.linalg.qr(rng.standard_normal((3, 3)))[0]
+        x, t, n, prims = rng.uniform(-3, 3, 3), R[0], R[1], []
+        for kind in rng.choice(['asa', 'as', 'sa', 's', 'a', 'aa']):
+            if kind == 's':
+                prims.append(Segment(x, x + rng.uniform(0.05, 5) * t))
+                x = prims[-1].b
+            else:
+                turn, roll = rng.uniform(0.05, np.pi), rng.uniform(0, 2 * np.pi)
+                toCenter = np.cos(roll) * n + np.sin(roll) * np.cross(t, n)
+                prims.append(Arc(x + toCenter, -toCenter, t, 1.0, 0.0, turn))
+                x = prims[-1].at(prims[-1].length)
+                t, n = np.sin(turn) * toCenter + np.cos(turn) * t, np.cos(turn) * toCenter - np.sin(turn) * t
+        return prims
+
+    def pieces(prims):
+        return [Piece(p.a, np.zeros(3), (p.b - p.a) / p.length, 0.0, p.length) if isinstance(p, Segment)
+                else Piece(p.c, p.e1, p.e2, p.R, p.length) for p in prims]
+    N = 60
+    rounds, flats = [randomTube() for _ in range(N)], [randomTube() for _ in range(N)]
+    tubes = Tubes([pieces(p) for p in rounds + flats], np.ones(2 * N))
+    row = np.repeat(np.arange(N), 200)
+    X = rng.uniform(-5, 5, (len(row), 3))
+    got = distance(tubes, row, X)
+    want = np.concatenate([flatDistance(rounds[i], 1.0, X[row == i]) for i in range(N)])
+    pointErr = np.abs(got.distance - want).max()
+    assert pointErr < 1e-6, pointErr                    # (coincident discs: ties within 1e-7)
+    h = 1e-6
+    fd = np.stack([(distance(tubes, row, X + h * e, False) - distance(tubes, row, X - h * e, False)) / (2 * h)
+                   for e in np.eye(3)], axis=1)
+    off = np.abs(fd - got.normal).max(axis=1) > 1e-4
+    assert off.mean() < 1e-3, f"{off.sum()} normals differ"  # (points within h of a crease)
+    step = 1e-3 * rng.standard_normal(X.shape)
+    change = np.abs(distance(tubes, row, X + step, False) - got.distance)
+    assert np.all(change <= np.linalg.norm(step, axis=1) + 1e-6)
+
+    tx, ty = np.arange(N), np.arange(N) + N
+    value, _ = minimizeOverCenterLines(tubes, tx, ty, np.zeros(N), tubes.S[tx, -1], SPACING)
+    dense = np.array([min(flatDistance(flats[i], 1.0, p.at(np.linspace(0, p.length, 4000))).min() for p in rounds[i])
+                      for i in range(N)])
+    # never above the dense samples' minimum, and below it by their spacing's error only
+    assert np.all(value <= dense + 1e-9), (value - dense).max()
+    apart = dense > 0.05
+    assert np.all((dense - value)[apart] < 1e-4), (dense - value)[apart].max()
+    return f"{len(X)} points to {pointErr:.1e}, {N} minima over center lines ({apart.sum()} apart)"
+
+
 def testFlatEnds():
-    """TreeClearance(flatEnds=True), on every pair within 0.5 r (round), in
-    every configuration of the test trees: never below the round clearance;
-    for separated pairs without a window, equal to KinematicTree.collision's
-    measure computed with exact flat-ended distances (exactKinegamiMeasure),
-    to the sampling accuracy; and its verdict agrees with
-    KinematicTree.collision's except where KinematicTree's link sdf (a lower
-    bound outside bends) or its end-to-end exemption decides (counted)."""
-    worst, worstBelow, count, agree, disagree = 0.0, 0.0, 0, 0, []
+    """TreeClearance(flatEnds=True), on every pair within r (round), in every
+    configuration of the test trees: never below the round clearance; equal
+    to KinematicTree.collision's measure with exact flat-ended distances
+    (exactFlatMeasure), never above it by more than the error budget's
+    sampling terms (flat values are exact; where the round clearance is used,
+    its chords are not); at most the surface-sampled measure
+    (exactKinegamiMeasure, an independent upper bound) likewise; and its
+    verdict agrees with KinematicTree.collision's except where KinematicTree's
+    link sdf (a lower bound outside bends) or its end-to-end exemption decides
+    (counted)."""
+    budget = clearanceErrorBudget(r, SPACING, 1e-4, 0.0, 6e-4)
+    allowed = budget['chord'] + budget['parallel']
+    worst, worstBelow, count, sampled, agree, disagree = 0.0, 0.0, 0, 0, 0, []
     for label, tree in trees().items():
         configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
         flat, model, pairs = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True)
@@ -474,21 +591,20 @@ def testFlatEnds():
             moved = copy.deepcopy(tree)
             moved.setConfiguration(list(configuration))
             for p, cand in enumerate(checkedPairs(moved, pairs)):
-                if cand is None or not measured[c, p] or r_.clearance[c, p] > 0.5 * tree.r:
+                if cand is None or not measured[c, p] or r_.clearance[c, p] > tree.r:
                     continue
                 _, _, tx, ty, keep = cand
+                where = f"{label}: config {c}, {flat.pairLabels[p]}: {f.clearance[c, p]:.6f} (round {r_.clearance[c, p]:.6f})"
+                exact = exactFlatMeasure(tx, ty, keep)
+                over = f.clearance[c, p] - exact
+                assert -allowed * tree.r < over < allowed * tree.r, f"{where} vs exact {exact:.6f}"
+                worst, worstBelow, count = max(worst, over), min(worstBelow, over), count + 1
+                if r_.clearance[c, p] > 0.5 * tree.r:
+                    continue
                 if keep is None and f.clearance[c, p] > 0.01 * tree.r:
-                    exact = exactKinegamiMeasure(tx, ty)
-                    over = f.clearance[c, p] - exact
-                    # above the exact value (unsafe): at most 4e-3 r, the reference's
-                    # sampling (up to ~2e-3 r at r/80) and, near the end of an arc of
-                    # radius r, the outer wall lying in the end plane (the polyline
-                    # tube ends at the disc; up to ~2e-3 r).  Below it (conservative):
-                    # at most 1e-2 r.
-                    assert -1e-2 * tree.r < over < 4e-3 * tree.r, (
-                        f"{label}: config {c}, {flat.pairLabels[p]}: {f.clearance[c, p]:.4f} vs exact {exact:.4f} "
-                        f"(round {r_.clearance[c, p]:.4f})")
-                    worst, worstBelow, count = max(worst, over), min(worstBelow, over), count + 1
+                    surface = exactKinegamiMeasure(tx, ty)
+                    assert -2e-3 * tree.r < f.clearance[c, p] - surface < allowed * tree.r, f"{where} vs surface samples {surface:.6f}"
+                    sampled += 1
                 kinegami = moved.collision(tx, ty, keepArc2=keep) is not None
                 if abs(f.clearance[c, p] - contact) > 2e-3 * tree.r:
                     if kinegami == (f.clearance[c, p] < contact):
@@ -497,8 +613,9 @@ def testFlatEnds():
                         disagree.append(f"{label} config {c} {flat.pairLabels[p]}: {f.clearance[c, p]:+.3f}, "
                                         f"KinematicTree {'collides' if kinegami else 'clear'}")
     assert len(disagree) <= 2, disagree
-    return (f"{count} separated pairs match the exact measure within {worstBelow:+.1e} .. {worst:+.1e}; {agree} verdicts agree with "
-            f"KinematicTree, {len(disagree)} differ ({'; '.join(disagree)})")
+    return (f"{count} pairs match the exact measure within {worstBelow:+.1e} .. {worst:+.1e} (allowed {allowed:.1e}; {sampled} also "
+            f"checked against surface samples); {agree} verdicts agree with KinematicTree, {len(disagree)} differ "
+            f"({'; '.join(disagree)})")
 
 
 def testFlatEndsGradient():
@@ -563,7 +680,7 @@ def testCutoff():
 if __name__ == '__main__':
     import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatEnds, testFlatEndsGradient, testCutoff]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testFlatEndsGradient, testCutoff]
     failed = 0
     for test in tests:
         start = time.time()

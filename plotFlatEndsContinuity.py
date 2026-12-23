@@ -31,7 +31,7 @@ def main():
     parser.add_argument('label', nargs='?', default='seed1_5joints_shortened')
     parser.add_argument('--pairs', type=int, default=6)
     parser.add_argument('--seed', type=int, default=0)
-    parser.add_argument('--out', default=os.path.join('save', 'overnight', 'flatEndsContinuity.png'))
+    parser.add_argument('--out', default=os.path.join('save', 'flatEnds', 'continuity.png'))
     args = parser.parse_args()
 
     tree = trees()[args.label]

@@ -66,6 +66,7 @@ from dubins_gd.path_optimizer import TreeModel
 
 from KinematicTree import KinematicTree, JointHalf, isWaypoint, Revolute, Prismatic
 from dubinsGradientDescent import nodeName, toPathTree
+from flatEndDistance import SIDE, Piece, Tubes, distance, minimizeOverCenterLines
 
 BASE_BODY = -1     # the body of the root's proximal side (moves in no configuration)
 
@@ -225,8 +226,6 @@ class _EdgeBase:
     cols: np.ndarray
     Kstart: int = 0                     # the edge's start and end frames: rigid after
     Kend: int = 0                       # the first Kstart / Kend joints of the chain
-    startFrame: Optional[np.ndarray] = None
-    endFrame: Optional[np.ndarray] = None
 
 
 def _edgeSamples(obj: EdgeObject, model: TreeModel, sectionFK: list) -> _EdgeBase:
@@ -259,7 +258,7 @@ def _edgeSamples(obj: EdgeObject, model: TreeModel, sectionFK: list) -> _EdgeBas
         Ks.append(np.full(len(world), K))
         owns.append(own)
     Kstart, Kend = sec.n_junction_start, sec.n_junction_start + len(obj.samplesPerJoint)
-    ends = dict(Kstart=Kstart, Kend=Kend, startFrame=fk.T_frames[Kstart], endFrame=fk.T_frames[Kend])
+    ends = dict(Kstart=Kstart, Kend=Kend)
     if not pts:
         return _EdgeBase(np.empty((0, 3)), np.empty(0), np.empty(0, dtype=int), np.empty((0, 3)),
                          sec.chain, fk, sec.cols, **ends)
@@ -319,6 +318,84 @@ def _frameSamples(obj: FrameObject, origins: dict, G: dict, n: int) -> _Samples:
         w = t[idx][:, None, None]
         return (1 - w) * vjac[vi[idx]] + w * vjac[vi[idx] + 1]
     return _Samples(points, fractions, jacAt)
+
+
+@dataclass
+class _Pieces:
+    """An object's center line as flatEndDistance Pieces of positive length.
+    index: per piece, its path joint in the section's chain (edges) or its
+    first vertex (frame objects).  params: the samples' parameter of each
+    piece's start and end (see EdgeObject, FrameObject).  ends (edges): how
+    many joints of the chain come before the disc at each piece's start and
+    end; the edge's own ends stay with its start and end frames when a piece
+    of no length lies there (as it grows, the tube lengthens from that end)."""
+    pieces: list
+    index: list
+    params: list
+    ends: list = field(default_factory=list)
+
+    def moved(self, g: np.ndarray) -> "_Pieces":
+        R, t = g[:3, :3], g[:3, 3]
+        return replace(self, pieces=[replace(p, origin=R @ p.origin + t, e1=R @ p.e1, e2=R @ p.e2) for p in self.pieces])
+
+    def arcLength(self, u: float):
+        """The arc length at parameter u, and its derivative d(arc)/du (0 at or
+        beyond the ends, and on a stretch of no length)."""
+        s = 0.0
+        if u <= self.params[0][0]:
+            return 0.0, 0.0
+        for piece, (a, b) in zip(self.pieces, self.params):
+            if u <= a:
+                return s, 0.0
+            if u < b:
+                return s + piece.length * (u - a) / (b - a), piece.length / (b - a)
+            s += piece.length
+        return s, 0.0
+
+
+def _edgePieces(obj: EdgeObject, base: _EdgeBase) -> _Pieces:
+    """An edge's true arcs and straight, in the current configuration (those
+    of positive length: the optimizer's bounds keep every length >= 0)."""
+    out = _Pieces([], [], [])
+    for local, nSamples in enumerate(obj.samplesPerJoint):
+        K = base.Kstart + local
+        joint = base.chain.joints[K]
+        if nSamples == 0:
+            continue
+        F = base.fk.T_frames[K] @ joint.offset
+        R, o = F[:3, :3], F[:3, 3]
+        if joint.joint_type == 'revolute_z':
+            post = joint.post[:3, 3]
+            radius = float(np.hypot(post[0], post[1]))
+            e1 = R[:, :2] @ post[:2] / radius
+            piece = Piece(o + post[2] * R[:, 2], e1, np.cross(R[:, 2], e1), radius, radius * joint.q)
+        else:
+            piece = Piece(o, R[:, 1], R[:, 0], 0.0, joint.q)
+        if piece.length > 1e-12:
+            out.pieces.append(piece)
+            out.index.append(K)
+            out.params.append((local, local + 1))
+            out.ends.append([K, K + 1])
+    if out.ends:
+        out.ends[0][0], out.ends[-1][1] = base.Kstart, base.Kend
+    return out
+
+
+def _framePieces(obj: FrameObject, origins: dict, G: dict) -> _Pieces:
+    """A frame object's segments in one configuration."""
+    vertices = np.array([sum(w * (G[body][:3, :3] @ origins[(node, which)][0] + G[body][:3, 3])
+                             for w, node, which, body in terms) for terms in obj.vertices])
+    lengths = np.linalg.norm(np.diff(vertices, axis=0), axis=1)
+    at = np.concatenate([[0], np.cumsum(lengths)]) / max(lengths.sum(), 1e-300)
+    out = _Pieces([], [], [])
+    for i, L in enumerate(lengths):
+        if L > 1e-12:
+            t = (vertices[i + 1] - vertices[i]) / L
+            e1 = np.cross(t, np.eye(3)[np.argmin(np.abs(t))])
+            out.pieces.append(Piece(vertices[i], e1 / np.linalg.norm(e1), t, 0.0, float(L)))
+            out.index.append(i)
+            out.params.append((at[i], at[i + 1]))
+    return out
 
 
 class _Prepared:
@@ -493,25 +570,24 @@ class TreeClearance:
     as KinematicTree.collision skips them.
 
     flatEnds: measure as KinematicTree.collision does, with flat ends: for a
-    pair without a window, max(d1, d2), d1 the smallest flat-ended distance
-    from b to a point of a's center line, less a's radius (a round, b flat),
-    d2 the other way round; for a windowed pair, d2 alone (the cut part b
-    stays round).  Each is at least the round clearance, and at most the
-    true distance between the flat-ended solids.  They differ from the round
-    clearance only where a closest point is at a physical end of its part (not
-    where a window cuts it) with the other part beyond that end's plane; there
-    the end ball is replaced by the end disc (point to disc distance, closed
-    form) and the minimum over the other center line is refined near it.
-    Measured on the polyline tube (the center-line samples), which near the
-    end of an arc of radius r (the Dubins radius equals the tube radius)
-    ends exactly at the end disc while the true outer wall lies in the end
-    plane: the clearance can exceed the true one there by up to ~2e-3 r
-    (seen once in testFlatEnds).
+    pair without a window, max(d1, d2), d1 the smallest signed distance from a
+    point of a's center line to b's flat-ended solid, less a's radius (a round,
+    b flat), d2 the other way round; for a windowed pair, d2 alone (the cut
+    part b stays round).  Each is at least the round clearance, and for
+    separated parts at most the true distance between the flat-ended solids.
+    These values are closed-form distances to the true arcs, straights and end
+    discs, minimized over the whole center line (flatEndDistance), so they add
+    no sampling error to the round clearance's; where they equal the round
+    clearance (the closest points on the sides), that is used as it is.
+    Inside a solid the distance is minus the depth to its nearest surface, an
+    end disc included, so the value stays continuous as a center line passes
+    through an end.
     KinematicTree.collision also lets two parts touch end to end (closest
-    points within r of an end of each) unless their end discs cross; that
-    yes/no exemption is not modelled (conservative).  Pairs farther apart
-    than FLAT_REACH_RADII radii (round) keep the round clearance, a lower
-    bound (an optimizer only needs the pairs near contact)."""
+    points within r of an end of each) unless their end discs cross or a cross
+    section of one reaches the other; that yes/no exemption is not modelled
+    (conservative).  Pairs farther apart than FLAT_REACH_RADII radii (round)
+    keep the round clearance, a lower bound (an optimizer only needs the pairs
+    near contact)."""
 
     MIN_LENGTH = 1e-5
     FLAT_REACH_RADII = 2.0      # flatEnds: pairs farther apart than this (round, in radii) stay round
@@ -606,6 +682,139 @@ class TreeClearance:
                 if len(points) > 1:
                     largest = max(largest, float(np.linalg.norm(np.diff(points, axis=0), axis=1).max()))
         return largest
+
+    def _flatValues(self, n, views, viewC, viewK, frames, edgeBase, origins, windowed, window, radius, rows, closest,
+                    round_):
+        """Phase 2b of evaluate: the pairs whose flat-ended clearance exceeds
+        the round one, as (rows f, clearance, points on a and b, gradient).
+
+        A one-sided value (a center line against the other part's flat-ended
+        solid) equals the round clearance unless the round closest point on the
+        flat part is at a physical end with the other point beyond its plane,
+        or the other center line enters the solid, so only those are computed,
+        all at once (flatEndDistance), over the whole of both parts."""
+        fc, fp, fva, fvb, ka, kb = rows
+        ia, ib, s, t, pa, pb = closest
+        winLo, winHi, dLo, dHi = window
+        count = np.array([len(v.points) for v in views])
+        nothing = np.empty(0, dtype=int), np.empty(0), np.empty((0, 3)), np.empty((0, 3)), np.empty((0, n))
+        near = round_ <= self.FLAT_REACH_RADII * np.maximum(radius[ka], radius[kb])
+        d = np.linalg.norm(pa - pb, axis=1)
+
+        def differs(v, seg, u, k):
+            atEnd = ((seg == 0) & (u <= 1e-9)) | ((seg == count[v] - 2) & (u >= 1 - 1e-9))
+            return near & (atEnd | (d <= radius[k] * (1 + 1e-3)))
+        # (flat part b, round a: only without a window), (flat part a, round b)
+        bFlat = np.nonzero(differs(fvb, ib, t, kb) & ~windowed[fc, fp])[0]
+        aFlat = np.nonzero(differs(fva, ia, s, ka))[0]
+        f = np.concatenate([bFlat, aFlat])
+        if not len(f):
+            return nothing
+        flatIsB = np.arange(len(f)) < len(bFlat)
+        kFlat, kRound = np.where(flatIsB, kb[f], ka[f]), np.where(flatIsB, ka[f], kb[f])
+        c = fc[f]
+
+        # every (object, configuration) needed, as a tube of true pieces
+        K = len(self.objects)
+        keys, inverse = np.unique(np.concatenate([kRound + K * c, kFlat + K * c]), return_inverse=True)
+        tx, ty = inverse[:len(f)], inverse[len(f):]
+        shapes, configured = {}, []
+        for key in keys:
+            k, cc = int(key % K), int(key // K)
+            if isinstance(self.objects[k], EdgeObject):
+                if k not in shapes:                      # in the current configuration, once
+                    shapes[k] = _edgePieces(self.objects[k], edgeBase[k])
+                g = self.bodyTransforms[cc][self.objects[k].body]
+                configured.append(shapes[k].moved(g))
+            else:
+                configured.append(_framePieces(self.objects[k], origins, self.bodyTransforms[cc]))
+        tubes = Tubes([shape.pieces for shape in configured], radius[keys % K])
+        total = tubes.S[np.arange(len(keys)), -1]
+        lo, hi = np.zeros(len(f)), total[tx].copy()
+        dArc = {}                                       # (row, end) -> d(cut point)/dq along the tangent
+        for i in np.nonzero(~flatIsB & windowed[c, fp[f]])[0]:
+            cc, p, shape = c[i], fp[f[i]], configured[tx[i]]
+            for end, (w, dw) in enumerate(((winLo, dLo), (winHi, dHi))):
+                arc, rate = shape.arcLength(w[cc, p])
+                if rate > 0:
+                    (lo if end == 0 else hi)[i] = arc
+                    if dw is not None:
+                        dArc[(i, end)] = rate * dw[cc, p]
+        spacing = self.spacing if self.spacing is not None else radius.min() / 20
+        value, where = minimizeOverCenterLines(tubes, tx, ty, lo, np.maximum(lo, hi), spacing)
+        value = value - radius[kRound]
+
+        # the larger one-sided value of each pair, where above the round clearance
+        order = np.lexsort((value, f))
+        lastOf = np.append(f[order][1:] != f[order][:-1], True)
+        win = order[lastOf]
+        win = win[np.isfinite(value[win]) & (value[win] > round_[f[win]])]
+        if not len(win):
+            return nothing
+        X, tangent, pieceX, fracX = tubes.at(tx[win], where[win])
+        closest_ = distance(tubes, ty[win], X)
+
+        # derivatives: of x on its center line, and of the flat solid's point z
+        jobs = [(int(kRound[i]), int(c[i]), configured[tx[i]], SIDE, int(pieceX[j]), float(fracX[j]), X[j])
+                for j, i in enumerate(win)]
+        jobs += [(int(kFlat[i]), int(c[i]), configured[ty[i]], int(closest_.kind[j]), int(closest_.piece[j]),
+                  float(closest_.fraction[j]), closest_.z[j]) for j, i in enumerate(win)]
+        J = self._materialJacobians(jobs, n, frames, edgeBase, origins)
+        Jx, Jz = J[:len(win)], J[len(win):]
+        for j, i in enumerate(win):                     # a cut end moves along the center line with q
+            for end, cut in enumerate((lo[i], hi[i])):
+                if (i, end) in dArc and where[i] == cut:
+                    Jx[j] += np.outer(tangent[j], dArc[(i, end)])
+        gradient = np.einsum('ji,jin->jn', closest_.normal, Jx - Jz)
+        onB = flatIsB[win][:, None]
+        return f[win], value[win], np.where(onB, X, closest_.z), np.where(onB, closest_.z, X), gradient
+
+    def _materialJacobians(self, jobs, n, frames, edgeBase, origins):
+        """dp/dq (len(jobs), 3, n) of points of tubes of pieces.  Each job is
+        (object, configuration, its _Pieces, kind, piece, fraction, point): on
+        a center line (SIDE) the point at a fixed fraction of its piece; on a
+        disc or a bend's ball, a point rigid with that end of the piece."""
+        out = np.zeros((len(jobs), 3, n))
+        groups = {}
+        for row, (k, c, shape, kind, piece, fraction, point) in enumerate(jobs):
+            obj, G = self.objects[k], self.bodyTransforms[c]
+            if isinstance(obj, EdgeObject):
+                g = G[obj.body]
+                joint = shape.index[piece]              # in the section's chain
+                # (the edge's own end points are rigid with its end frames too)
+                atEdgeEnd = (piece == 0 and fraction <= 0) or (piece == len(shape.index) - 1 and fraction >= 1)
+                rigid = kind != SIDE or atEdgeEnd
+                after = shape.ends[piece][int(fraction > 0.5)] if rigid else joint
+                groups.setdefault((k, after, rigid), []).append((row, g[:3, :3], g[:3, :3].T @ (point - g[:3, 3]), fraction))
+            elif kind == SIDE:
+                a, b = (self._vertexJacobian(obj.vertices[shape.index[piece] + e], G, origins, n) for e in (0, 1))
+                out[row] = (1 - fraction) * a + fraction * b
+            else:
+                for weight, node, which, body in obj.vertices[shape.index[piece] + (1 if fraction > 0.5 else 0)]:
+                    g, attached = G[body], frames[node][which]
+                    world = g[:3, :3].T @ (point - g[:3, 3])
+                    _, Jw = attached.pointsAndJacobian(attached.T[:3, :3].T @ (world - attached.T[:3, 3]), n)
+                    out[row] += weight * (g[:3, :3] @ Jw[0])
+        for (k, joint, rigid), members in groups.items():
+            base = edgeBase[k]
+            row, R, points, fraction = (np.array(col) for col in zip(*members))
+            J = np.zeros((len(row), 3, n))
+            if joint:
+                J[:, :, base.cols[:joint]] = spatialPointJacobian(base.chain, base.fk, joint, points)
+            if not rigid:                               # its own path joint moves it by its fraction
+                F = base.fk.T_frames[joint] @ base.chain.joints[joint].offset
+                own = (np.cross(F[:3, 2], points - F[:3, 3]) if base.chain.joints[joint].joint_type == 'revolute_z'
+                       else np.broadcast_to(F[:3, 0], points.shape))
+                J[:, :, base.cols[joint]] = own * fraction[:, None]
+            out[row] = np.einsum('mij,mjn->min', R, J)
+        return out
+
+    @staticmethod
+    def _vertexJacobian(terms, G, origins, n):
+        J = np.zeros((3, n))
+        for weight, node, which, body in terms:
+            J += weight * (G[body][:3, :3] @ origins[(node, which)][1])
+        return J
 
     def evaluate(self, q: Optional[np.ndarray] = None, cutoff: Optional[float] = None,
                  neighbors: int = 2) -> ClearanceResult:
@@ -723,229 +932,16 @@ class TreeClearance:
         pointsA[fc, fp], pointsB[fc, fp] = pa, pb
         viewC, viewK = np.array(viewC), np.array(viewK)
 
-        # Phase 2b (flatEnds): where a closest point is at a physical end with
-        # the other part beyond that end's plane, the one-sided flat-ended
-        # values (see the class docstring); their gradients replace the round
-        # ones after phase 3.
-        flatGradient = {}                               # row f -> gradient (n,)
+        # Phase 2b (flatEnds): the one-sided flat-ended values (see the class
+        # docstring); their gradients replace the round ones after phase 3.
+        flatRows, flatGradient = np.empty(0, dtype=int), None
         if self.flatEnds:
-            count = np.array([len(v.points) for v in views])
-
-            def viewPointJacobians(v, idx):
-                view, k = views[v], viewK[v]
-                idx = np.atleast_1d(np.asarray(idx))
-                both = np.concatenate([view.i0[idx], view.i1[idx]])
-                if isinstance(self.objects[k], EdgeObject):
-                    J0 = np.einsum('ij,vjn->vin', view.samples.rotation, _edgeJacobian(edgeBase[k], both, n))
-                else:
-                    J0 = view.samples.jacAt(both)
-                w = view.w[idx][:, None, None]
-                J = (1 - w) * J0[:len(idx)] + w * J0[len(idx):]
-                for row, i in enumerate(idx):
-                    if int(i) in view.corrections:
-                        J[row] += view.corrections[int(i)]
-                return J
-
-            def pointOnView(v, seg, u):
-                P = views[v].points
-                x = P[seg] + u * (P[seg + 1] - P[seg])
-                J = viewPointJacobians(v, [seg, seg + 1])
-                return x, (1 - u) * J[0] + u * J[1]
-
-            def physicalEnd(v, which):
-                """(center, outward normal) of view v's start or end, if it is
-                a physical end of its part (not a window's cut), else None."""
-                view, k = views[v], viewK[v]
-                P, S = view.points, view.samples.points
-                if len(P) < 2:
-                    return None
-                i, inner, si = (0, 1, 0) if which == 'start' else (-1, -2, -1)
-                if np.linalg.norm(P[i] - S[si]) > 1e-12:
-                    return None
-                if isinstance(self.objects[k], EdgeObject):
-                    base = edgeBase[k]
-                    x = (base.startFrame if which == 'start' else base.endFrame)[:3, 0]
-                    out = view.samples.rotation @ (-x if which == 'start' else x)
-                else:
-                    out = P[i] - P[inner]
-                    out = out / np.linalg.norm(out)
-                return P[i], out
-
-            def discJacobian(v, which, z):
-                """dz/dq of a point z rigidly attached to view v's end frame."""
-                k, c = viewK[v], viewC[v]
-                obj, G = self.objects[k], self.bodyTransforms[viewC[v]]
-                J = np.zeros((3, n))
-                if isinstance(obj, EdgeObject):
-                    base, g = edgeBase[k], G[obj.body]
-                    zCurrent = g[:3, :3].T @ (z - g[:3, 3])
-                    K = base.Kstart if which == 'start' else base.Kend
-                    if K:
-                        J[:, base.cols[:K]] = spatialPointJacobian(base.chain, base.fk, K, zCurrent)[0]
-                    return g[:3, :3] @ J
-                for weight, node, frameName, body in obj.vertices[0 if which == 'start' else -1]:
-                    g = G[body]
-                    zCurrent = g[:3, :3].T @ (z - g[:3, 3])
-                    attached = frames[node][frameName]
-                    local = attached.T[:3, :3].T @ (zCurrent - attached.T[:3, 3])
-                    _, Jw = attached.pointsAndJacobian(local, n)
-                    J += weight * (g[:3, :3] @ Jw[0])
-                return J
-
-            def oneSided(vRound, vFlat, rRound, rFlat, middle, reach):
-                """min over vRound's center line of the distance to vFlat as a
-                flat-ended tube, less rRound: (value, x, dx/dq, partner,
-                dpartner/dq).  vFlat's distance at a point x is the smallest of
-                the distances to its two end discs and to its sides: the
-                perpendicular feet strictly inside its segments, and its
-                interior vertices whose region holds x (the end vertices'
-                balls, the round caps, are left out)."""
-                Y = views[vFlat].points
-                # only vFlat's segments near the contact (within `reach` of
-                # `middle`): the minimum lies there, and leaving out far
-                # segments can only raise h away from it
-                near = np.linalg.norm(Y - middle, axis=1) <= reach
-                segNear = near[:-1] | near[1:]
-                segIdx = np.nonzero(segNear)[0]
-                Ya, dY = Y[:-1][segNear], (Y[1:] - Y[:-1])[segNear]
-                dY2 = np.maximum(np.einsum('ij,ij->i', dY, dY), 1e-300)
-                vtxIdx = np.array([i for i in range(1, len(Y) - 1) if segNear[i - 1] and segNear[i]], dtype=int)
-                discs = [(which,) + physicalEnd(vFlat, which) for which in ('start', 'end')
-                         if physicalEnd(vFlat, which) is not None]
-                # the first and last segments' sides reach the exact end
-                # planes (a chord is tilted by half a sample angle from the
-                # end tangent, which left a thin wedge behind the end plane
-                # measured to the disc instead of the side)
-                Tlo, Thi = np.zeros(len(segIdx)), np.ones(len(segIdx))
-                for which, c0, e in discs:
-                    j_ = 0 if which == 'start' else len(Y) - 2
-                    hit = np.nonzero(segIdx == j_)[0]
-                    if len(hit):
-                        k_ = hit[0]
-                        de = dY[k_] @ e
-                        if abs(de) > 1e-12:
-                            Tplane = ((c0 - Ya[k_]) @ e) / de
-                            if which == 'start':
-                                Tlo[k_] = min(Tplane, 0.0)
-                            else:
-                                Thi[k_] = max(Tplane, 1.0)
-
-                def h(X):
-                    best = np.full(len(X), np.inf)
-                    kind = np.zeros(len(X), dtype=int)          # 0 disc start, 1 disc end, 2 segment, 3 vertex
-                    arg = np.zeros(len(X), dtype=int)
-                    targ = np.zeros(len(X))
-                    for i_, (which, c0, e) in enumerate(discs):
-                        rel = X - c0
-                        axial = rel @ e
-                        rho = np.linalg.norm(rel - axial[:, None] * e, axis=1)
-                        dist = np.sqrt(axial ** 2 + np.maximum(rho - rFlat, 0.0) ** 2)   # to the planar disc
-                        better = dist < best
-                        best[better], kind[better] = dist[better], 0 if which == 'start' else 1
-                    T = np.einsum('mij,ij->mi', X[:, None, :] - Ya[None], dY) / dY2
-                    inside = (T > Tlo[None]) & (T < Thi[None])
-                    D = np.linalg.norm(X[:, None, :] - (Ya[None] + np.clip(T, Tlo, Thi)[..., None] * dY[None]),
-                                       axis=2) - rFlat
-                    D[~inside] = np.inf
-                    if len(segIdx):
-                        j = np.argmin(D, axis=1)
-                        dj = D[np.arange(len(X)), j]
-                        better = dj < best
-                        best[better], kind[better], arg[better] = dj[better], 2, segIdx[j[better]]
-                        targ[better] = T[np.arange(len(X)), j][better]
-                    if len(vtxIdx):                             # interior vertices near the contact
-                        V = Y[vtxIdx]
-                        before, after = Y[vtxIdx] - Y[vtxIdx - 1], Y[vtxIdx + 1] - Y[vtxIdx]
-                        rel = X[:, None, :] - V[None]
-                        region = (np.einsum('mij,ij->mi', rel, before) >= 0) & (np.einsum('mij,ij->mi', rel, after) <= 0)
-                        DV = np.linalg.norm(rel, axis=2) - rFlat
-                        DV[~region] = np.inf
-                        jv = np.argmin(DV, axis=1)
-                        dv = DV[np.arange(len(X)), jv]
-                        better = dv < best
-                        best[better], kind[better], arg[better] = dv[better], 3, vtxIdx[jv[better]]
-                    return best, kind, arg, targ
-
-                X = views[vRound].points
-                candidates_ = np.nonzero(np.linalg.norm(X - middle, axis=1) <= reach)[0]
-                if not len(candidates_):
-                    return None
-                vals = h(X[candidates_])[0]
-                i = int(candidates_[np.argmin(vals)])
-                best = (float(np.min(vals)), max(i - 1, 0), 1.0 if i > 0 else 0.0)
-                for seg in (i - 1, i):
-                    if 0 <= seg < len(X) - 1:
-                        a_, b_ = X[seg], X[seg + 1]
-                        us = np.linspace(0, 1, 65)          # a grid on the segment, then a finer one
-                        for _ in range(2):
-                            vals_ = h(a_ + us[:, None] * (b_ - a_))[0]
-                            k_ = int(np.argmin(vals_))
-                            u, val = us[k_], vals_[k_]
-                            step = us[1] - us[0]
-                            us = np.clip(np.linspace(u - step, u + step, 65), 0, 1)
-                        if val < best[0]:
-                            best = (val, seg, u)
-                val, seg, u = best
-                if not np.isfinite(val):
-                    return None
-                x, Jx = pointOnView(vRound, seg, u)
-                _, kind, arg, targ = (q_[0] for q_ in h(x[None]))
-                if kind in (0, 1):                          # an end disc's closest point
-                    which = 'start' if kind == 0 else 'end'
-                    _, c0, e = next(d_ for d_ in discs if d_[0] == which)
-                    rel = x - c0
-                    radial = rel - (rel @ e) * e
-                    rho = np.linalg.norm(radial)
-                    z = c0 + radial * min(1.0, rFlat / max(rho, 1e-300))
-                    Jz = discJacobian(vFlat, which, z)
-                elif kind == 2:                             # a side: the foot on segment arg
-                    z, Jz = pointOnView(vFlat, int(arg), float(targ))
-                else:                                       # a side: interior vertex arg
-                    z, Jz = Y[int(arg)], viewPointJacobians(vFlat, [int(arg)])[0]
-                # z: the disc's closest point, or the side's center-line point
-                # (the gradient n . (dx - dz) is the same either way)
-                return val - rRound, x, Jx, z, Jz
-
-            for f in range(len(fp)):
-                c, pIdx, va_, vb_ = fc[f], fp[f], fva[f], fvb[f]
-                ra, rb = radius[pairA[pIdx]], radius[pairB[pIdx]]
-                round_ = clearance[c, pIdx]
-                if round_ > self.FLAT_REACH_RADII * max(ra, rb):
-                    continue                                # far apart: round (a lower bound)
-                best = None
-                ends = {}
-                for v, seg, u, other, tag in ((va_, ia[f], s[f], pb[f], 'a'), (vb_, ib[f], t[f], pa[f], 'b')):
-                    for which, atEnd in (('start', seg == 0 and u <= 1e-12),
-                                         ('end', seg == count[v] - 2 and u >= 1 - 1e-12)):
-                        if atEnd:
-                            end = physicalEnd(v, which)
-                            if end is not None and (other - end[0]) @ end[1] > 1e-12:
-                                ends[tag] = (end[0], end[1], which)
-                candidatesF = []
-                middle = (pa[f] + pb[f]) / 2
-                reach = np.linalg.norm(pa[f] - pb[f]) + 4 * max(ra, rb)
-                if 'b' in ends and not windowed[c, pIdx]:   # d1: a round, b flat (b's end capped)
-                    out = oneSided(va_, vb_, ra, rb, middle, reach)
-                    if out is not None:
-                        value, x, Jx, z, Jz = out
-                        candidatesF.append((value, x, z, Jx, Jz, False))
-                if 'a' in ends:                             # d2: b round, a flat (a's end capped)
-                    out = oneSided(vb_, va_, rb, ra, middle, reach)
-                    if out is not None:
-                        value, y, Jy, z, Jz = out
-                        candidatesF.append((value, z, y, Jz, Jy, True))
-                for value, pA, pB, JA, JB, _ in candidatesF:
-                    if value > round_ and (best is None or value > best[0]):
-                        best = (value, pA, pB, JA, JB)
-                if best is not None:
-                    value, pA, pB, JA, JB = best
-                    clearance[c, pIdx] = value
-                    pointsA[c, pIdx], pointsB[c, pIdx] = pA, pB
-                    dvec = pA - pB
-                    nrm = np.linalg.norm(dvec)
-                    unitF = dvec / nrm if nrm > 0 else np.zeros(3)
-                    flatGradient[f] = unitF @ (JA - JB)
-        self.lastFlatEnds = len(flatGradient)
+            flatRows, value, xA, xB, flatGradient = self._flatValues(
+                n, views, viewC, viewK, frames, edgeBase, origins, windowed, (winLo, winHi, dLo, dHi), radius,
+                (fc, fp, fva, fvb, pairA[fp], pairB[fp]), (ia, ib, s, t, pa, pb), clearance[fc, fp])
+            clearance[fc[flatRows], fp[flatRows]] = value
+            pointsA[fc[flatRows], fp[flatRows]], pointsB[fc[flatRows], fp[flatRows]] = xA, xB
+        self.lastFlatEnds = len(flatRows)
 
         # Phase 3: derivatives of the segments' end points, grouped by object.
         # Slots 0, 1: A's segment ends; 2, 3: B's.  Each view point is
@@ -983,8 +979,8 @@ class TreeClearance:
         unit = np.zeros((F, 3))
         unit[positive] = (pa - pb)[positive] / d[positive, None]
         gradient[fc, fp] = np.einsum('fi,fin->fn', unit, dpa - dpb)
-        for f, g in flatGradient.items():
-            gradient[fc[f], fp[f]] = g
+        if len(flatRows):
+            gradient[fc[flatRows], fp[flatRows]] = flatGradient
         return ClearanceResult(clearance, gradient, pointsA, pointsB)
 
 

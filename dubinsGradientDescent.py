@@ -486,8 +486,10 @@ def clearanceErrorBudget(r: float, spacing: float, inequalityTol: float, margin:
     ok: their sum is at most contactTolerance (KinematicTree's
     CONTACT_TOLERANCE times r).  exactContacts: margin <= inequality_tol, so
     exact contacts (a U-turn: an arc of pi laying a link alongside its
-    parent joint, clearance 0) are feasible.  Flat end caps (flatEnds) add
-    their own approximation error, not counted here."""
+    parent joint, clearance 0) are feasible.  The budget also covers flat
+    end caps (flatEnds): their values are exact distances to the true arcs,
+    straights and end discs (flatEndDistance), without the chord and parallel
+    terms, and otherwise the round clearance is used."""
     chord = r - np.sqrt(max(r ** 2 - spacing ** 2 / 4, 0.0))      # the sagitta, ~ h^2 / (8r)
     parallel = spacing ** 2 / (16 * r)
     accepted = inequalityTol - margin
@@ -523,7 +525,7 @@ def defaultSpacing(r: float, inequalityTol: float, margin: float, contactToleran
     return r / N
 
 
-def _budgetWarnings(budget: dict, spacing: float, r: float, flatEnds: bool, actual: bool = False,
+def _budgetWarnings(budget: dict, spacing: float, r: float, actual: bool = False,
                     marginGiven: bool = True) -> list:
     out = []
     if not budget['ok']:
@@ -534,9 +536,6 @@ def _budgetWarnings(budget: dict, spacing: float, r: float, flatEnds: bool, actu
                    f"{budget['allowed'] / r:.1e} r: a result the optimizer accepts may collide by KinematicTree's check")
     if not actual and marginGiven and not budget['exactContacts']:
         out.append("margin > inequality_tol: exact contacts (a link's U-turn alongside its parent joint) are infeasible")
-    if not actual and flatEnds:
-        out.append("flatEnds: the flat-end clearance's own approximation error (up to ~4e-3 r in tests) is not "
-                   "covered by the clearance error budget")
     return out
 
 
@@ -691,7 +690,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                                 ignoreInitialOverlaps=ignoreInitialOverlaps, flatEnds=flatEnds)
         inequality, clearance = clearanceInequality(tree, configurations, margin, cutoff, spacing,
                                                     ignoreInitialOverlaps, rootOnAxis, flatEnds)
-        for message in _budgetWarnings(clearanceErrorBudget(spacing=nominal, **budgetArgs), nominal, tree.r, flatEnds,
+        for message in _budgetWarnings(clearanceErrorBudget(spacing=nominal, **budgetArgs), nominal, tree.r,
                                        marginGiven=marginGiven):
             warnings.warn(f"optimizeTreeLength: {message}", RuntimeWarning, stacklevel=2)
         runClearance = clearance                    # the clearance the returned run optimized against
@@ -738,7 +737,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
         actual = runClearance.largestSpacing(run.result.q_final)
         run.clearanceBudget = clearanceErrorBudget(spacing=max(actual, nominal), **budgetArgs)
         run.clearanceBudget['spacing'] = max(actual, nominal)
-        for message in _budgetWarnings(run.clearanceBudget, max(actual, nominal), tree.r, flatEnds, actual=True):
+        for message in _budgetWarnings(run.clearanceBudget, max(actual, nominal), tree.r, actual=True):
             warnings.warn(f"optimizeTreeLength: {message}", RuntimeWarning, stacklevel=2)
     else:
         run = runStage('single', tree, pathTree, optimizeKwargs)
