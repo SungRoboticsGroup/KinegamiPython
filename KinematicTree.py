@@ -744,7 +744,7 @@ class KinematicTree(Generic[F]):
             joint.centerSphere().addToWidget(widget, color=collisionJointColor)
         elif isColliding and isinstance(joint, EndEffector):
             # Highlight the geometry actually used for collision detection
-            # (an under-approximating tube of radius r; see EndEffector.sdf)
+            # (a tube of radius r, without the capsule's round ends; see EndEffector.sdf)
             joint.collisionCylinder().addToWidget(widget, color_list=collisionJointColor, is_joint=True)
 
     def _addOneLink(self, widget, index, selectedLink, collidingLinks,
@@ -1179,7 +1179,7 @@ class KinematicTree(Generic[F]):
     # Returns None for no collision or the pair of closest points for a collision
     # Every object is treated as a centerline (interpolate()) with radius .r.
     # TODO(collision): this means an EndEffector (e.g. a gripper) is
-    # UNDER-approximated as a tube of radius r (the incoming tube radius): its
+    # UNDER-approximated as a capsule of radius r (the incoming tube radius): its
     # wider parts (carriage, jaws) are not collision-checked. See
     # EndEffector.sdf and KNOWN_ISSUES.md.
 

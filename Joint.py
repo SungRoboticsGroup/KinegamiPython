@@ -852,16 +852,13 @@ class Tip(Joint):
         return Ball(self.Pose.t, self.boundingRadius())
     
     def sdf(self, point: ArrayLike, xp: ModuleType = np) -> Union[float, ArrayLike]:
-        point = xp.asarray(point).reshape(-1,3)
-        return xp.maximum(
-            sdf_capsule(xp, point, 
-                            a = xp.asarray([self.ProximalDubinsFrame().t]).reshape(1,3),
-                            b = xp.asarray([self.DistalDubinsFrame().t]).reshape(1,3),
-                            r = self.r).flatten(),
-            sdf_plane(xp, point, 
-                            self.DistalDubinsFrame().t if self.forward else self.ProximalDubinsFrame().t,
-                            self.pathDirection() if self.forward else -self.distalPathDirection())
-        )
+        # A capsule (round at both ends), reaching up to r past the tip's flat faces: a deliberate
+        # overapproximation, shared with the optimizer's clearance (tubeClearance.FrameObject.capsule)
+        point = xp.asarray(point).reshape(-1, 3)
+        return sdf_capsule(xp, point,
+                           a = xp.asarray(self.ProximalDubinsFrame().t).reshape(1, 3),
+                           b = xp.asarray(self.DistalDubinsFrame().t).reshape(1, 3),
+                           r = self.r).flatten()
 
     def addToPlot(self, ax, xColor=xColorDefault, yColor=yColorDefault, zColor=zColorDefault, 
                   proximalColor='c', centerColor='m', distalColor='y', 
@@ -1127,7 +1124,7 @@ class EndEffector(Joint):
     override toolFrame().
 
     TODO(collision): collision detection currently UNDER-approximates an end
-    effector as a flat-ended tube of radius r from the attachment face to the
+    effector as a capsule of radius r from the attachment face to the
     tool tip (see sdf()). Any geometry wider than r (e.g. a gripper's carriage
     and jaws) is ignored, so collisions with it are NOT detected. Fixing this
     needs a collision model that isn't tied to the link radius r; options are
@@ -1207,20 +1204,19 @@ class EndEffector(Joint):
                         self.neutralLength, self.Pose.R[:, 0])
 
     def sdf(self, point: ArrayLike, xp: ModuleType = np) -> Union[float, ArrayLike]:
-        # TODO(collision): UNDER-approximation. This is the SDF of a flat-ended
-        # cylinder of radius self.r (the incoming tube radius) from the attachment
-        # face to the tool tip, independent of state. Parts wider than r (e.g. a
-        # gripper's carriage and jaws) are ignored, so collisions with them are
-        # missed. self.r can't simply be enlarged, because r is also the link
-        # radius / Dubins turning radius. See KNOWN_ISSUES.md.
+        # A capsule of radius self.r (the incoming tube radius) from the attachment
+        # face to the tool tip, independent of state; the round ends reach up to r
+        # past those faces (a deliberate overapproximation, shared with the
+        # optimizer's clearance, tubeClearance.FrameObject.capsule).
+        # TODO(collision): sideways it is an UNDER-approximation. Parts wider than
+        # r (e.g. a gripper's carriage and jaws) are ignored, so collisions with
+        # them are missed. self.r can't simply be enlarged, because r is also the
+        # link radius / Dubins turning radius. See KNOWN_ISSUES.md.
         point = xp.asarray(point).reshape(-1, 3)
-        a = xp.asarray(self.proximalPosition()).reshape(1, 3)
-        b = xp.asarray(self.distalPosition()).reshape(1, 3)
-        capsule = sdf_capsule(xp, point, a, b, self.r).flatten()
-        planes = xp.maximum(
-            sdf_plane(xp, point, xp.asarray(self.proximalPosition()), xp.asarray(-self.pathDirection())),
-            sdf_plane(xp, point, xp.asarray(self.distalPosition()), xp.asarray(self.distalPathDirection())))
-        return xp.maximum(capsule, planes)
+        return sdf_capsule(xp, point,
+                           a = xp.asarray(self.proximalPosition()).reshape(1, 3),
+                           b = xp.asarray(self.distalPosition()).reshape(1, 3),
+                           r = self.r).flatten()
 
     def addToPlot(self, ax, xColor=xColorDefault, yColor=yColorDefault, zColor=zColorDefault,
                   proximalColor='c', centerColor='m', distalColor='y',

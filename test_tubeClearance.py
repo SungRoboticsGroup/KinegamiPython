@@ -112,7 +112,7 @@ def centerLine(tube):
         return prims
     if isinstance(tube, JointHalf):
         return [Segment(*tube.endpoints())]
-    pts = tube.interpolate(density=200)
+    pts = [np.asarray(tube.proximalPosition()), np.asarray(tube.Pose.t), np.asarray(tube.distalPosition())]   # a whole joint
     return [Segment(a, b) for a, b in zip(pts[:-1], pts[1:])]
 
 
@@ -472,29 +472,36 @@ def flatDistance(prims, radius, X):
     return np.where(side < 0, np.maximum(side, -ends), np.minimum(side, disc))
 
 
+def isCapsule(tube):
+    """Whether KinematicTree measures this part as a capsule (whole joints)."""
+    return not isinstance(tube, (LinkCSC, JointHalf))
+
+
 def exactFlatMeasure(tubeX, tubeY, keep=None):
     """KinematicTree.collision's measure (max(d1, d2), or d2 alone for a
     windowed pair) with exact flat-ended distances to Kinegami's own arcs and
     straights: dense samples of each center line, the best refined by bounded
     1-D minimization."""
-    def oneSided(primsRound, radiusRound, primsFlat, radiusFlat):
+    def oneSided(primsRound, radiusRound, primsFlat, radiusFlat, capsule):
+        solid = ((lambda prims, radius, X: np.min([p.distance(np.atleast_2d(X)) for p in prims], axis=0) - radius) if capsule
+                 else flatDistance)
         best = np.inf
         for p in primsRound:
             if p.length <= 1e-12:
                 continue
             n = max(5, int(np.ceil(p.length / (radiusRound / 100))) + 1)
             s = np.linspace(0, p.length, n)
-            d = flatDistance(primsFlat, radiusFlat, p.at(s))
+            d = solid(primsFlat, radiusFlat, p.at(s))
             best = min(best, d.min())
             for i in np.argsort(d)[:3]:
-                best = min(best, minimize_scalar(lambda x: flatDistance(primsFlat, radiusFlat, p.at(x))[0],
+                best = min(best, minimize_scalar(lambda x: solid(primsFlat, radiusFlat, p.at(x))[0],
                                                  bounds=(s[max(0, i - 1)], s[min(n - 1, i + 1)]), method='bounded',
                                                  options={'xatol': 1e-11}).fun)
         return best - radiusRound
     X, Y = centerLine(tubeX), centerLine(tubeY)
     if keep is not None:
-        return oneSided(clip(Y, *keep), tubeY.r, X, tubeX.r)
-    return max(oneSided(X, tubeX.r, Y, tubeY.r), oneSided(Y, tubeY.r, X, tubeX.r))
+        return oneSided(clip(Y, *keep), tubeY.r, X, tubeX.r, isCapsule(tubeX))
+    return max(oneSided(X, tubeX.r, Y, tubeY.r, isCapsule(tubeY)), oneSided(Y, tubeY.r, X, tubeX.r, isCapsule(tubeX)))
 
 
 def exactKinegamiMeasure(tubeX, tubeY, spacing=None):
@@ -618,6 +625,57 @@ def testFlatEnds():
             f"({'; '.join(disagree)})")
 
 
+def treeWithEnds(seed, nJoints):
+    """A random tree with a tip or a gripper added to every leaf, each centered
+    1.2 to 2.6 r from a random link's center line, so that they come near or
+    into contact."""
+    tree = randomTree(seed, nJoints, 0.5)
+    rng = np.random.default_rng(seed)
+    np.random.seed(seed)                                # SE3.Rand
+    for k, leaf in enumerate([i for i, children in enumerate(tree.Children) if not children]):
+        links = [link for i, link in enumerate(tree.Links) if i and i != leaf and link.path.length > 1]
+        line = links[rng.integers(len(links))].interpolate(density=10)
+        away = rng.standard_normal(3)
+        center = line[rng.integers(len(line))] + rng.uniform(1.2, 2.6) * r * away / np.linalg.norm(away)
+        pose = SE3(center) * SE3.Rand()
+        tree.addJoint(leaf, EndTip(r, pose, 1.5) if (k + seed) % 2 else
+                      ParallelJawGripper(r, pose, 1.0, (3, 2, 0.5), (0.5, 1, 1), 1.5), relative=False, safe=False,
+                      fixedPosition=True, fixedOrientation=True)
+    return tree
+
+
+def testWholeJoints():
+    """Tips and end effectors: capsules both in KinematicTree and in the
+    clearance.  On random trees with a tip or a gripper on every leaf near
+    another part: the clearances match exactFlatMeasure, and no pair KinematicTree reports is measured clear."""
+    counts, worst, stricter = {}, 0.0, 0
+    colliding = 0
+    for seed, n in [(0, 3), (1, 4), (2, 4), (4, 3), (5, 4), (6, 3)]:
+        tree = treeWithEnds(seed, n)
+        configs = randomConfigurations(tree, 3, seed=seed)
+        flat, _, pairs = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True)
+        f = flat.evaluate().clearance
+        for c, configuration in enumerate(configs):
+            moved = copy.deepcopy(tree)
+            moved.setConfiguration(list(configuration))
+            for p, cand in enumerate(checkedPairs(moved, pairs)):
+                if cand is None or not f[c, p] <= r or not (isCapsule(cand[2]) or isCapsule(cand[3])):
+                    continue
+                where = f"seed{seed} config {c} {flat.pairLabels[p]}"
+                exact = exactFlatMeasure(*cand[2:5])
+                assert abs(f[c, p] - exact) < GEOMETRY_TOL, f"{where}: {f[c, p]:.6f} vs {exact:.6f}"
+                worst = max(worst, abs(f[c, p] - exact))
+                for tube in cand[2:4]:
+                    if isCapsule(tube):
+                        counts[type(tube).__name__] = counts.get(type(tube).__name__, 0) + 1
+                kinegami = moved.collision(*cand[2:4], keepArc2=cand[4]) is not None
+                assert not kinegami or f[c, p] < GEOMETRY_TOL, f"{where}: KinematicTree collides, clearance {f[c, p]:.6f}"
+                colliding += kinegami
+                stricter += (not kinegami) and f[c, p] < -2e-3
+    assert len(counts) == 2 and min(counts.values()) >= 5 and colliding >= 5, (counts, colliding)
+    return f"{counts} pairs match to {worst:.1e}, {colliding} collide by KinematicTree; {stricter} overlap only by the clearance (end-to-end exemption)"
+
+
 def testFlatEndsGradient():
     """flatEnds gradients against finite differences on the pairs flat ends
     change, at every column (one-sided at variables on a bound: the shortened
@@ -680,7 +738,7 @@ def testCutoff():
 if __name__ == '__main__':
     import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testFlatEndsGradient, testCutoff]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testCutoff]
     failed = 0
     for test in tests:
         start = time.time()

@@ -192,10 +192,13 @@ class FrameObject:
     origins: vertices[k] = [(weight, node, 'P'|'N'|'D', body), ...] (each term
     moves with its own body: a prismatic joint's split point is the midpoint
     of ends in different bodies), densified to `samples` points by arc length.
-    Its samples' parameter is the fraction of its length."""
+    Its samples' parameter is the fraction of its length.  capsule: round at
+    both ends also with flatEnds (whole joints: tips and end effectors, as
+    their sdf in KinematicTree.collision)."""
     vertices: list
     radius: float
     samples: int
+    capsule: bool = False
 
 
 @dataclass
@@ -582,6 +585,8 @@ class TreeClearance:
     Inside a solid the distance is minus the depth to its nearest surface, an
     end disc included, so the value stays continuous as a center line passes
     through an end.
+    Whole joints (tips, end effectors) are capsules, here as in
+    KinematicTree.collision.
     KinematicTree.collision also lets two parts touch end to end (closest
     points within r of an end of each) unless their end discs cross or a cross
     section of one reaches the other; that yes/no exemption is not modelled
@@ -704,9 +709,11 @@ class TreeClearance:
         def differs(v, seg, u, k):
             atEnd = ((seg == 0) & (u <= 1e-9)) | ((seg == count[v] - 2) & (u >= 1 - 1e-9))
             return near & (atEnd | (d <= radius[k] * (1 + 1e-3)))
-        # (flat part b, round a: only without a window), (flat part a, round b)
-        bFlat = np.nonzero(differs(fvb, ib, t, kb) & ~windowed[fc, fp])[0]
-        aFlat = np.nonzero(differs(fva, ia, s, ka))[0]
+        # (flat part b, round a: only without a window), (flat part a, round b);
+        # against a capsule the one-sided value is the round clearance
+        flatEnded = np.array([not getattr(obj, 'capsule', False) for obj in self.objects])
+        bFlat = np.nonzero(differs(fvb, ib, t, kb) & ~windowed[fc, fp] & flatEnded[kb])[0]
+        aFlat = np.nonzero(differs(fva, ia, s, ka) & flatEnded[ka])[0]
         f = np.concatenate([bFlat, aFlat])
         if not len(f):
             return nothing
@@ -1113,7 +1120,7 @@ def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = Non
         # sampled for its longest configuration (a prismatic joint's parts
         # lengthen with its state), so no configuration is sampled more sparsely
         length = max(t.collisionObjectTube(structure, k).length() for t in configuredTrees)
-        objects.append(FrameObject(vertices, joint.r, max(2, int(np.ceil(length / spacing)) + 1)))
+        objects.append(FrameObject(vertices, joint.r, max(2, int(np.ceil(length / spacing)) + 1), capsule=kind != 'half'))
 
     # Pairs, oriented (other, cut) as collisionCandidates orients a windowed
     # pair; for pairs along one path, which part is cut and from which end.

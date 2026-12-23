@@ -288,6 +288,19 @@ close up with KinematicTree's verdict on it.  What was found:
     an arc of radius r) was the same artefact.  Against the exact measure the
     old polyline version was optimistic by at most 2.7e-4 r on 10392
     separated pairs of the benchmark trees.
+  - **Whole joints (tips, end effectors) are capsules** in both the
+    clearance (`FrameObject.capsule`) and KinematicTree (`Tip.sdf`,
+    `EndEffector.sdf`), a deliberate overapproximation (user, 2026-12-22).
+    Before, KinematicTree cut a tip flat at its closed end only and an end
+    effector at both, while `flatEnds` cut both ends of either, so it could
+    accept a contact KinematicTree reported.  `testWholeJoints`: 84 near
+    tips and grippers match to 1.5e-8 r.  Effect on KinematicTree: 4 more
+    collisions among 1572 pairs with a tip or gripper placed close to other
+    parts, none fewer, none against their own link.  (The benchmark trees
+    have neither.)
+  - What still differs from KinematicTree: its link sdf underestimates
+    outside bends (stricter); turns dropped below `LinkCSC.EPSILON` (below);
+    the end-to-end exemption (looser); and the tolerances (error budget).
   - **The end-to-end exemption is not modelled, and need not be:** on the 100
     saved trees of the first flat benchmark (length-only, two-stage, direct,
     periodic) KinematicTree exempts 39 of 532 overlapping pairs, and no tree
