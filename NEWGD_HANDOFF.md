@@ -308,6 +308,22 @@ close up with KinematicTree's verdict on it.  What was found:
     has only exempt overlaps, so modelling it would not have changed the
     validity of any result.  It is also a yes/no rule (a jump), unsuited to
     a gradient.
+  - **`trueDistance=True` (an option, off by default; needs `flatEnds`):**
+    max(d1, d2) can be below the true distance beside a flat end.  This
+    uses D instead: the smallest signed distance from either part's side
+    surface (rims included), or an end disc's center, to the other
+    flat-ended solid; the distance when apart, minus the deepest such
+    point's depth (at most r) when overlapping.  D >= max(d1, d2) always.
+    No closed form: `flatEndDistance.minimizeOverSurfaces` searches
+    numerically, only for pairs near contact whose flat value is not
+    already certified as D.  Blended back to max(d1, d2) away from contact
+    (`TRUE_REACH_RADII`) and in deep overlap (`TRUE_DEPTH_RADII`).  Pairs
+    with a tip or end effector keep max(d1, d2).  Checked by
+    `testSurfaceDistance`, `testTrueDistance` (67 pairs: distances to
+    2.6e-4 r and depths to 5.6e-3 r of brute force, 67/67 verdicts as
+    KinematicTree's) and `plotTrueDistance.py`
+    (`save/flatEnds/trueDistance.png`).  Benchmark: "True distance against
+    flat ends".
   - Comparing with KinematicTree on saved trees: links with a turn below
     `LinkCSC`'s `EPSILON` lose it, which shifts KinematicTree's windows (up
     to 8.5e-3 r in a windowed pair's clearance, conservative in all 125
@@ -613,6 +629,33 @@ trees) against the round benchmark (`save/benchmark_maxviol0.01/`), by
   (tips and end effectors as capsules) does not affect these trees.  Other
   jobs shared the machine, so the times are approximate.
 
+## True distance against flat ends (2026-12-22, night)
+`benchmarkCollisionAvoidance.py --true-distance`
+(`save/flatEnds/benchmarkTrue/`, the same 25 trees) against the flat
+benchmark, by `compareEndCaps.py save/flatEnds/benchmark
+save/flatEnds/benchmarkTrue --names flat true --name trueBenchmark`
+(`save/flatEnds/trueBenchmark.md`, `trueBenchmark.png`):
+
+| strategy | valid, flat / true | true shorter, same, longer (0.01) | total length where both valid, flat / true | time, median (max) |
+|---|---|---|---|---|
+| two-stage | 23 / 22 | 1, 19, 2 | 468.64 / 487.08 | 4.95x (31x) |
+| direct | 25 / 25 | 0, 25, 0 | 661.79 / 661.79 | 2.59x (5.5x) |
+| periodic | 25 / 25 | 0, 25, 0 | 667.75 / 667.75 | 2.24x (4.1x) |
+| auto | 25 / 25 | 1, 21, 3 | 591.52 / 635.35 | 4.90x (34x) |
+
+- **`flatEnds` alone stays the default:** the true distance gains nothing
+  here and costs 2-5x the time.  (Tests ran alongside the first few trees,
+  so their times are inflated.)
+- Why nothing is gained (`countEndContacts.py`, on the flat results): it
+  would relax 0 of direct's 123 active contacts and 1 of two-stage's 112
+  (on seed124, which gave up).
+- auto's loss is two trees: seed103 (31.47 -> 49.99) and seed104 (28.36 ->
+  53.75; two-stage gave up).  Both start two-stage from deep overlaps.
+  Using D only in shallow overlap (`TRUE_DEPTH_RADII = (-0.25, -0.5)`
+  instead of (-1, -1.5)) gave the flat lengths on both, so the depth
+  measure appears to be the cause; tried on these two trees only, and not
+  adopted.
+
 ## Flat end caps in optimization (2026-12-22, overnight; superseded by the section above)
 `benchmarkCollisionAvoidance.py --flat-ends` on the benchmark trees (24 of
 25 finished; `save/overnight/benchmarkFlat/summary.md`, `lengths.png`) and
@@ -853,7 +896,10 @@ Gradient-descent integration only; Kinegami's own known issues are in
 - **Flat end caps (the default) are conservative end to end.**
   KinematicTree's exemption for parts touching end to end is not modelled;
   it decided no result on 100 trees.  Evaluation costs 2x the round one
-  (`flatEnds=False`).
+  (`flatEnds=False`).  `trueDistance=True` removes the underestimate beside
+  flat ends, but gained no length on the benchmark.
+- **`trueDistance=True` can send two-stage runs from deep overlaps to worse
+  minima** (seed103, seed104; see "True distance against flat ends").
 - **`start='auto'` never returns the length-only result as it is**, even
   when it passes KinematicTree's check (with flat ends two-stage then
   usually stays there, as on seed123).
@@ -890,9 +936,10 @@ In the order planned:
    stopping).  No separate KinematicTree check is added to the strategy:
    the clearance itself is being made to match KinematicTree (flat ends,
    end-to-end contacts).  Revisit the default once that is done.
-3. **Flat end caps** are the default (user, 2026-12-22).  Next: the true
-   distance between flat-ended solids where two ends meet, instead of the
-   one-sided max(d1, d2), which would replace the end-to-end exemption.
+3. **Flat end caps** are the default (user, 2026-12-22).  The true
+   distance where two ends meet is implemented as an option
+   (`trueDistance=True`) but gained nothing on the benchmark.  If it is
+   wanted later: use it only in shallow overlap, and rerun the benchmark.
 4. **Many more trees** (larger and more varied benchmarks) to understand
    where gradient descent does well and badly.
 5. **PSO with gradient descent:** deferred (user, 2026-12-22) until (1)-(4).

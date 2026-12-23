@@ -31,8 +31,8 @@ from scipy.spatial import cKDTree
 from KinematicTree import *
 from LinkCSC import LinkCSC
 from dubinsGradientDescent import clearanceErrorBudget, fromPathTree, optimizeTreeLength
-from flatEndDistance import Piece, Tubes, distance, minimizeOverCenterLines
-from tubeClearance import buildTreeClearance, bodyTransforms, checkedPairs
+from flatEndDistance import Piece, Tubes, distance, minimizeOverCenterLines, minimizeOverSurfaces
+from tubeClearance import TreeClearance, buildTreeClearance, bodyTransforms, checkedPairs
 from test_dubinsGradientDescent import randomTree
 
 r = 1.0
@@ -523,6 +523,74 @@ def smallestFlatClearances(tree, configurations):
     return out
 
 
+def sideSurface(prims, radius, spacing, spokes=180):
+    """Points on a tube's side, both rims of each primitive included."""
+    angles = np.arange(spokes) * 2 * np.pi / spokes
+    out = []
+    for p in prims:
+        if p.length <= 1e-12:
+            continue
+        s = np.linspace(0, p.length, max(2, int(np.ceil(p.length / spacing)) + 1))
+        if isinstance(p, Segment):
+            t = (p.b - p.a) / p.length
+            u = np.cross(t, np.eye(3)[np.argmin(np.abs(t))])
+            u = np.broadcast_to(u / np.linalg.norm(u), (len(s), 3))
+            v = np.cross(t, u)
+        else:
+            u = (p.at(s) - p.c) / p.R
+            v = np.broadcast_to(np.cross(p.e1, p.e2), u.shape)
+        ring = np.cos(angles)[None, :, None] * u[:, None] + np.sin(angles)[None, :, None] * v[:, None]
+        out.append((p.at(s)[:, None] + radius * ring).reshape(-1, 3))
+    return np.concatenate(out)
+
+
+def surfaceDistance(X, rX, Y, rY, spacing=0.02):
+    """The smallest signed distance from the side surface of either flat-ended
+    tube, or the center of an end disc, to the other, by dense samples and flatDistance: independent of
+    flatEndDistance, and never below the true minimum."""
+    def centers(prims):
+        kept = [p for p in prims if p.length > 1e-12]
+        return np.array([kept[0].at(0.0), kept[-1].at(kept[-1].length)]).reshape(2, 3)
+    return min(flatDistance(Y, rY, np.concatenate([sideSurface(X, rX, spacing * rX), centers(X)])).min(),
+               flatDistance(X, rX, np.concatenate([sideSurface(Y, rY, spacing * rY), centers(Y)])).min())
+
+
+def trueMeasure(tubeX, tubeY, keep=None):
+    """The distance between two parts as TreeClearance(trueDistance=True)
+    defines it, on their exact center lines: (m, D), m from exactFlatMeasure,
+    D by surfaceDistance (a cut end is round; pairs with a capsule: m)."""
+    m = exactFlatMeasure(tubeX, tubeY, keep)
+    if isCapsule(tubeX) or isCapsule(tubeY):
+        return m, m
+    X, Y = centerLine(tubeX), centerLine(tubeY)
+    balls = []
+    if keep is not None:
+        length = sum(p.length for p in Y)
+        Y = clip(Y, *keep)
+        kept = [p for p in Y if p.length > 1e-12]
+        balls = [flatDistance(X, tubeX.r, point)[0] - tubeY.r
+                 for cut, point in ((keep[0] > 1e-9, kept[0].at(0.0)), (keep[1] < length - 1e-9, kept[-1].at(kept[-1].length))) if cut]
+    return m, max(m, min([surfaceDistance(X, tubeX.r, Y, tubeY.r)] + balls))
+
+
+def smallestTrueClearances(tree, configurations):
+    """Per configuration, the smallest true distance over KinematicTree's
+    pairs (trueMeasure; dense samples, so up to about 1e-4 r too large when
+    apart): the check of a result with trueDistance=True, as
+    smallestFlatClearances."""
+    clearance, _, pairs = buildTreeClearance(tree, configurations, spacing=tree.r / 20, flatEnds=True, trueDistance=True)
+    sampled = clearance.evaluate().clearance
+    out = np.full(len(configurations), np.inf)
+    for c, configuration in enumerate(configurations):
+        near = np.nonzero(np.isfinite(sampled[c]) & (sampled[c] <= sampled[c].min() + 2e-3 * tree.r))[0]
+        if len(near):
+            moved = copy.deepcopy(tree)
+            moved.setConfiguration(list(configuration))
+            candidates = checkedPairs(moved, pairs)
+            out[c] = min(trueMeasure(*candidates[p][2:5])[1] for p in near)
+    return out
+
+
 def exactKinegamiMeasure(tubeX, tubeY, spacing=None):
     """KinematicTree.collision's measure for a pair without a window,
     max(d1, d2), with exact flat-ended distances instead of its sdfs (its
@@ -732,6 +800,135 @@ def testFlatEndsGradient():
     return f"{checked} changed pairs x all columns: max error {worst:.1e}"
 
 
+def testSurfaceDistance():
+    """minimizeOverSurfaces against surfaceDistance (dense samples with the
+    independent formula) on random pairs of flat-ended tubes of arcs and
+    straights near each other: apart, to the sampling error; overlapping, the
+    same verdict and a depth at least the sampled one.  And never below
+    max(d1, d2), the one-sided measure."""
+    rng = np.random.default_rng(5)
+
+    def randomTube(x):
+        R = np.linalg.qr(rng.standard_normal((3, 3)))[0]
+        t, n, prims, pieces = R[0], R[1], [], []
+        for kind in rng.choice(['asa', 'as', 'sa', 's', 'a']):
+            if kind == 's':
+                L = rng.uniform(0.05, 3)
+                prims.append(Segment(x, x + L * t))
+                pieces.append(Piece(x, n, t, 0.0, L))
+                x = x + L * t
+            else:
+                turn, roll = rng.uniform(0.05, np.pi), rng.uniform(0, 2 * np.pi)
+                m = np.cos(roll) * n + np.sin(roll) * np.cross(t, n)
+                prims.append(Arc(x + m, -m, t, 1.0, 0.0, turn))
+                pieces.append(Piece(x + m, -m, t, 1.0, turn))
+                x, t = pieces[-1].frame(turn)
+                n = np.cos(turn) * m - np.sin(turn) * prims[-1].e2
+        return prims, pieces
+    N = 220
+    A = [randomTube(np.zeros(3)) for _ in range(N)]
+    B = [randomTube(rng.uniform(-2.5, 2.5, 3)) for _ in range(N)]
+    tubes = Tubes([t[1] for t in A + B], np.ones(2 * N))
+    a, b = np.arange(N), np.arange(N) + N
+    m = np.maximum(*(minimizeOverCenterLines(tubes, x, y, np.zeros(N), tubes.S[x, -1], SPACING)[0] - 1 for x, y in ((a, b), (b, a))))
+    near = (m > -1) & (m < 0.5)
+    a, b, m = a[near], b[near], m[near]
+    D = minimizeOverSurfaces(tubes, a, b).value
+    assert np.all(D >= m - 1e-9), (D - m).min()
+    brute = np.array([surfaceDistance(A[i][0], 1.0, B[j - N][0], 1.0) for i, j in zip(a, b)])
+    over = D - brute                                    # (the samples can only be too high)
+    apart, overlapping = brute > 0.02, brute < -0.005
+    assert np.all(over < np.maximum(1e-6, 0.03 * -brute)), over.max()   # (deep overlaps: a start can be missed)
+    assert np.all(over[apart] > -3e-3), over[apart].min()
+    assert np.all(D[overlapping] < 0) and np.all(D[apart] > 0)
+    assert apart.sum() >= 10 and overlapping.sum() >= 10 and (D[apart] > m[apart] + 0.05).sum() >= 5
+    return (f"{apart.sum()} pairs apart to {np.abs(over[apart]).max():.1e} ({(D[apart] > m[apart] + 1e-3).sum()} above max(d1, d2), "
+            f"by up to {(D - m)[apart].max():.2f} r), {overlapping.sum()} overlapping, same verdicts")
+
+
+def testTrueDistance():
+    """TreeClearance(trueDistance=True), on every pair near contact in every
+    configuration of the test trees: never below flatEnds; the brute-force
+    trueMeasure (blended as documented), to its sampling error when apart and
+    the same verdict when overlapping; and KinematicTree.collision's verdicts,
+    the pairs its end-to-end exemption lets touch included.  Gradients against
+    finite differences on the pairs it changes, at 13 to 25 columns
+    spread over them (all, on small trees)."""
+    counts = dict(pairs=0, changed=0, apart=0, exempt=0, agree=0)
+    worst, worstDepth, worstGradient, gradients, kinks, deep, bad, disagree = 0.0, 0.0, 0.0, 0, 0, 0, [], []
+    for label, tree in trees().items():
+        configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
+        true, model, pairs = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True, trueDistance=True)
+        flat, _, _ = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True)
+        q0 = model.get_q().copy()
+        base, m = true.evaluate(q0), flat.evaluate(q0).clearance
+        d = base.clearance
+        assert np.array_equal(np.isfinite(d), np.isfinite(m))
+        measured = np.isfinite(d)
+        assert np.all(d[measured] >= m[measured] - 1e-12), f"{label}: true below flat"
+        for c, configuration in enumerate(configs):
+            moved = copy.deepcopy(tree)
+            moved.setConfiguration(list(configuration))
+            for p, cand in enumerate(checkedPairs(moved, pairs)):
+                if cand is None or not m[c, p] < TreeClearance.TRUE_REACH_RADII[0] * r:
+                    continue
+                where = f"{label}: config {c}, {true.pairLabels[p]}: {d[c, p]:.6f} (flat {m[c, p]:.6f})"
+                changed = d[c, p] > m[c, p] + 1e-3 * r
+                counts['pairs'] += 1
+                counts['changed'] += changed
+                if m[c, p] > TreeClearance.TRUE_DEPTH_RADII[0] * r:      # otherwise blended
+                    brute = trueMeasure(*cand[2:5])[1]
+                    over = d[c, p] - brute
+                    if brute > 0.02 * r:
+                        assert -1e-3 * r < over < 6e-4 * r, f"{where} vs brute force {brute:.6f}"
+                        worst = max(worst, abs(over))
+                        counts['apart'] += 1
+                    else:
+                        assert -0.03 * r < over < 6e-4 * r, f"{where} vs brute force {brute:.6f}"
+                        worstDepth = max(worstDepth, abs(over))
+                kinegami = moved.collision(cand[2], cand[3], keepArc2=cand[4]) is not None
+                if abs(d[c, p]) > 2e-3 * r:
+                    if kinegami == (d[c, p] < 0):
+                        counts['agree'] += 1
+                        counts['exempt'] += (not kinegami) and m[c, p] < -2e-3 * r
+                    else:
+                        disagree.append(f"{where}, KinematicTree {'collides' if kinegami else 'clear'}")
+        rows = np.argwhere(measured & (d > m + 1e-6))
+        if not len(rows):
+            continue
+        lower, upper = q0 <= model.q_min + 1e-12, q0 >= model.q_max - 1e-12
+        at = tuple(rows.T)
+        shallow = d[at] > -0.1 * r                      # deeper values are only accurate to about 1e-4 r (see the search)
+        columns = np.nonzero(~lower & ~upper)[0]
+        for col in columns[::1 + len(columns) // 25]:
+            for h, tol, these in ((1e-5, 1e-2, shallow), (2e-3, 0.15, ~shallow)):
+                if not these.any():
+                    continue
+                qp, qm = q0.copy(), q0.copy()
+                qp[col] += h
+                qm[col] -= h
+                forward = (true.evaluate(qp).clearance[at] - d[at])[these] / h
+                backward = (d[at] - true.evaluate(qm).clearance[at])[these] / h
+                got = base.gradient[at][:, col][these]
+                # at a kink (equally deep points) either side's slope, or one between
+                err = np.maximum(0, np.maximum(got - np.maximum(forward, backward), np.minimum(forward, backward) - got))
+                k = err.argmax()
+                bad += [f"{label}: config {rows[these][j][0]}, {true.pairLabels[rows[these][j][1]]} ({d[at][these][j]:.3f}), column {col}: "
+                        f"{got[j]:.4g} vs {forward[j]:.4g}, {backward[j]:.4g}" for j in np.nonzero(err > tol)[0]]
+                if h == 1e-5:
+                    gradients += len(got)
+                    kinks += (np.abs(forward - backward) > 1e-2).sum()
+                    worstGradient = max(worstGradient, err[k])
+                else:
+                    deep += len(got)
+    assert not bad, f"{len(bad)} derivatives: {bad[:6]}"
+    assert counts['changed'] >= 10 and gradients > 100, counts
+    assert len(disagree) <= 2, disagree
+    return (f"{counts['pairs']} pairs, {counts['changed']} above flatEnds; {counts['apart']} apart match brute force to {worst:.1e}, depths "
+            f"to {worstDepth:.1e}; {counts['agree']} verdicts agree with KinematicTree ({counts['exempt']} exempt), {len(disagree)} differ "
+            f"({'; '.join(disagree)}); {gradients} derivatives near contact to {worstGradient:.1e} ({kinks} at kinks), {deep} in deeper overlaps to 0.15")
+
+
 def testCutoff():
     """With a cutoff, every pair within it is measured exactly as without one
     (clearance and gradient), and every pair left out is beyond it."""
@@ -757,7 +954,7 @@ def testCutoff():
 if __name__ == '__main__':
     import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testCutoff]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testSurfaceDistance, testTrueDistance, testCutoff]
     failed = 0
     for test in tests:
         start = time.time()

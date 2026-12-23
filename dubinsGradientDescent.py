@@ -292,7 +292,7 @@ def fromPathTree(tree: KinematicTree, pathTree: PathTree, inPlace: bool = False)
 def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = None,
                         margin: float = 0.0, cutoff: Optional[float] = None,
                         spacing: Optional[float] = None, ignoreInitialOverlaps: bool = False,
-                        rootOnAxis: bool = True, flatEnds: bool = True):
+                        rootOnAxis: bool = True, flatEnds: bool = True, trueDistance: bool = False):
     """The tubes' clearances (tubeClearance.py) as inequality constraints for
     dubins_gd.optimize_tree: g = clearance - margin >= 0 for every pair
     KinematicTree checks, in every configuration (default: the current one).
@@ -302,10 +302,10 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
     ignoreInitialOverlaps, pairs that overlap (clearance < 0) in the initial
     tree are left out in that configuration, as the PSO optimizer tolerates
     collisions a tree already had; otherwise the optimizer tries to separate
-    them.  Returns (inequality, clearance): the function to pass to
+    them.  flatEnds, trueDistance: see optimizeTreeLength.  Returns (inequality, clearance): the function to pass to
     optimize_tree, and the TreeClearance it evaluates."""
     from tubeClearance import buildTreeClearance            # (tubeClearance imports this module)
-    clearance, model, _ = buildTreeClearance(tree, configurations, spacing, rootOnAxis, flatEnds)
+    clearance, model, _ = buildTreeClearance(tree, configurations, spacing, rootOnAxis, flatEnds, trueDistance)
     cutoff = 2 * tree.r if cutoff is None else cutoff
     initial = clearance.evaluate()
     ignore = (initial.clearance < 0) if ignoreInitialOverlaps else np.zeros_like(initial.clearance, dtype=bool)
@@ -687,7 +687,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                        ignoreInitialOverlaps: bool = False, checkCollisions: Optional[bool] = None,
                        start: str = 'tree', search: str = 'periodic', checkEvery='auto',
                        stopAtCollision: Optional[bool] = None,
-                       flatEnds: bool = True, record=True, checkpointEvery: Optional[int] = None,
+                       flatEnds: bool = True, trueDistance: bool = False, record=True, checkpointEvery: Optional[int] = None,
                        **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
@@ -767,6 +767,11 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     start='auto', flat ends were never longer, 6.8% shorter in total and
     always valid, at a median 1.5x the time.
 
+    trueDistance (with flatEnds; default False): measure by the true distance
+    between the flat-ended parts, which lets parts touch end to end, as
+    KinematicTree.collision's exemption for them does
+    (tubeClearance.TreeClearance).
+
     checkCollisions (default: avoidCollisions): run KinematicTree's own
     detectCollisions on the result in every configuration (about 0.2-0.4 s
     each); the counts are run.collisions (one per configuration), with a
@@ -806,6 +811,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                                ignoreInitialOverlaps=ignoreInitialOverlaps, checkCollisions=checkCollisions,
                                start=start, search=search, checkEvery=checkEvery,
                                stopAtCollision=stopAtCollision, flatEnds=flatEnds,
+                               trueDistance=trueDistance,
                                optimizeKwargs=dict(optimizeKwargs)))
 
     # A q_initial passed through optimizeKwargs is in the layout of `tree`'s own
@@ -838,9 +844,9 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                               RuntimeWarning, stacklevel=2)
         nominal = spacing
         clearanceOptions = dict(configurations=configurations, margin=margin, cutoff=cutoff, spacing=spacing,
-                                ignoreInitialOverlaps=ignoreInitialOverlaps, flatEnds=flatEnds)
+                                ignoreInitialOverlaps=ignoreInitialOverlaps, flatEnds=flatEnds, trueDistance=trueDistance)
         inequality, clearance = clearanceInequality(tree, configurations, margin, cutoff, spacing,
-                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds)
+                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds, trueDistance)
         for message in _budgetWarnings(clearanceErrorBudget(spacing=nominal, **budgetArgs), nominal, tree.r,
                                        marginGiven=marginGiven):
             warnings.warn(f"optimizeTreeLength: {message}", RuntimeWarning, stacklevel=2)
@@ -871,7 +877,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
             # the optimizer takes another path.)
             shortTree = fromPathTree(tree, lengthRun.tree_after)
             shortInequality, shortClearance = clearanceInequality(shortTree, configurations, margin, cutoff, spacing,
-                                                                  ignoreInitialOverlaps, rootOnAxis, flatEnds)
+                                                                  ignoreInitialOverlaps, rootOnAxis, flatEnds, trueDistance)
             run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis),
                            {**constrained, 'inequality': shortInequality}, clearanceOptions=clearanceOptions)
             attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))

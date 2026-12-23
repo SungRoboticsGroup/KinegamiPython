@@ -58,6 +58,7 @@ from dataclasses import dataclass, field, replace
 from typing import Optional
 
 import numpy as np
+from scipy.optimize import nnls
 from scipy.spatial import cKDTree
 from spatialmath.base import trinv
 
@@ -66,7 +67,8 @@ from dubins_gd.path_optimizer import TreeModel
 
 from KinematicTree import KinematicTree, JointHalf, isWaypoint, Revolute, Prismatic
 from dubinsGradientDescent import nodeName, toPathTree
-from flatEndDistance import SIDE, Piece, Tubes, distance, minimizeOverCenterLines
+from flatEndDistance import (SIDE, SURFACE, Piece, Tubes, clipPieces, distance, minimizeOverCenterLines,
+                             minimizeOverSurfaces)
 
 BASE_BODY = -1     # the body of the root's proximal side (moves in no configuration)
 
@@ -592,15 +594,38 @@ class TreeClearance:
     section of one reaches the other; that yes/no exemption is not modelled
     (conservative).  Pairs farther apart than FLAT_REACH_RADII radii (round)
     keep the round clearance, a lower bound (an optimizer only needs the pairs
-    near contact)."""
+    near contact).
+
+    trueDistance (with flatEnds): the true distance between the flat-ended
+    solids, which replaces that exemption by a value: where max(d1, d2) (call
+    it m) is less, because ends are involved, the smallest signed distance
+    from the side surface (rims included) of either part, and the centers of
+    its end discs, to the other
+    (flatEndDistance.minimizeOverSurfaces; D).  Always D >= m, with equality
+    where the contact m measures is between points of both solids, which is
+    checked first and is all that most pairs need.  When the parts overlap, D
+    is minus the depth of the deepest surface point: negative exactly when
+    they overlap, and continuous.  It cannot go below -r, where it would give
+    no direction to separate the parts, so between m = -r (parts exactly end
+    to end, D = 0) and TRUE_DEPTH_RADII it is blended back to m; and to save
+    the search away from contact, likewise between the TRUE_REACH_RADII, where
+    m is a positive lower bound.  A cut end of a windowed pair stays round;
+    pairs with a capsule keep m (which is exact when they are apart)."""
 
     MIN_LENGTH = 1e-5
     FLAT_REACH_RADII = 2.0      # flatEnds: pairs farther apart than this (round, in radii) stay round
+    TRUE_REACH_RADII = (0.1, 0.8)       # trueDistance: D up to the first (m, in radii), m from the second
+    TRUE_DEPTH_RADII = (-1.0, -1.5)
+    TRUE_TOL_RADII = 5e-4               # m counts as the true distance if D is at most this much above it
 
     def __init__(self, model: TreeModel, objects: list, pairs: list, bodyTransforms: list,
                  pairLabels: Optional[list] = None, proximal: Optional[dict] = None,
-                 windows=None, flatEnds: bool = False, spacing: Optional[float] = None):
+                 windows=None, flatEnds: bool = False, spacing: Optional[float] = None,
+                 trueDistance: bool = False):
+        if trueDistance and not flatEnds:
+            raise ValueError("trueDistance needs flatEnds")
         self.flatEnds = flatEnds
+        self.trueDistance = trueDistance
         # straights longer than when built get more samples (evaluate);
         # samplePoints keeps the counts the objects were built with
         self.spacing = spacing
@@ -691,7 +716,8 @@ class TreeClearance:
     def _flatValues(self, n, views, viewC, viewK, frames, edgeBase, origins, windowed, window, radius, rows, closest,
                     round_):
         """Phase 2b of evaluate: the pairs whose flat-ended clearance exceeds
-        the round one, as (rows f, clearance, points on a and b, gradient).
+        the round one, as (rows f, clearance, points on a and b, gradient,
+        whether the point on a is the center-line one).
 
         A one-sided value (a center line against the other part's flat-ended
         solid) equals the round clearance unless the round closest point on the
@@ -702,7 +728,7 @@ class TreeClearance:
         ia, ib, s, t, pa, pb = closest
         winLo, winHi, dLo, dHi = window
         count = np.array([len(v.points) for v in views])
-        nothing = np.empty(0, dtype=int), np.empty(0), np.empty((0, 3)), np.empty((0, 3)), np.empty((0, n))
+        nothing = np.empty(0, dtype=int), np.empty(0), np.empty((0, 3)), np.empty((0, 3)), np.empty((0, n)), np.empty(0, dtype=bool)
         near = round_ <= self.FLAT_REACH_RADII * np.maximum(radius[ka], radius[kb])
         d = np.linalg.norm(pa - pb, axis=1)
 
@@ -725,28 +751,16 @@ class TreeClearance:
         K = len(self.objects)
         keys, inverse = np.unique(np.concatenate([kRound + K * c, kFlat + K * c]), return_inverse=True)
         tx, ty = inverse[:len(f)], inverse[len(f):]
-        shapes, configured = {}, []
-        for key in keys:
-            k, cc = int(key % K), int(key // K)
-            if isinstance(self.objects[k], EdgeObject):
-                if k not in shapes:                      # in the current configuration, once
-                    shapes[k] = _edgePieces(self.objects[k], edgeBase[k])
-                g = self.bodyTransforms[cc][self.objects[k].body]
-                configured.append(shapes[k].moved(g))
-            else:
-                configured.append(_framePieces(self.objects[k], origins, self.bodyTransforms[cc]))
+        configured = self._configuredPieces(keys, edgeBase, origins)
         tubes = Tubes([shape.pieces for shape in configured], radius[keys % K])
         total = tubes.S[np.arange(len(keys)), -1]
         lo, hi = np.zeros(len(f)), total[tx].copy()
         dArc = {}                                       # (row, end) -> d(cut point)/dq along the tangent
         for i in np.nonzero(~flatIsB & windowed[c, fp[f]])[0]:
-            cc, p, shape = c[i], fp[f[i]], configured[tx[i]]
-            for end, (w, dw) in enumerate(((winLo, dLo), (winHi, dHi))):
-                arc, rate = shape.arcLength(w[cc, p])
-                if rate > 0:
-                    (lo if end == 0 else hi)[i] = arc
-                    if dw is not None:
-                        dArc[(i, end)] = rate * dw[cc, p]
+            for end, (arc, moves) in self._cuts(configured[tx[i]], c[i], fp[f[i]], window).items():
+                (lo if end == 0 else hi)[i] = arc
+                if moves is not None:
+                    dArc[(i, end)] = moves
         spacing = self.spacing if self.spacing is not None else radius.min() / 20
         value, where = minimizeOverCenterLines(tubes, tx, ty, lo, np.maximum(lo, hi), spacing)
         value = value - radius[kRound]
@@ -774,13 +788,180 @@ class TreeClearance:
                     Jx[j] += np.outer(tangent[j], dArc[(i, end)])
         gradient = np.einsum('ji,jin->jn', closest_.normal, Jx - Jz)
         onB = flatIsB[win][:, None]
-        return f[win], value[win], np.where(onB, X, closest_.z), np.where(onB, closest_.z, X), gradient
+        return f[win], value[win], np.where(onB, X, closest_.z), np.where(onB, closest_.z, X), gradient, flatIsB[win]
+
+    def _configuredPieces(self, keys, edgeBase, origins) -> list:
+        """The _Pieces of objects in configurations: keys are object +
+        (number of objects) * configuration."""
+        K, shapes, out = len(self.objects), {}, []
+        for key in keys:
+            k, c = int(key % K), int(key // K)
+            if isinstance(self.objects[k], EdgeObject):
+                if k not in shapes:                      # in the current configuration, once
+                    shapes[k] = _edgePieces(self.objects[k], edgeBase[k])
+                out.append(shapes[k].moved(self.bodyTransforms[c][self.objects[k].body]))
+            else:
+                out.append(_framePieces(self.objects[k], origins, self.bodyTransforms[c]))
+        return out
+
+    @staticmethod
+    def _cuts(shape: _Pieces, c, p, window) -> dict:
+        """Where the window of pair p in configuration c cuts its object:
+        end (0, 1) -> (arc length, its derivative over q or None)."""
+        winLo, winHi, dLo, dHi = window
+        out = {}
+        for end, (w, dw) in enumerate(((winLo, dLo), (winHi, dHi))):
+            arc, rate = shape.arcLength(w[c, p])
+            if rate > 0:
+                out[end] = arc, None if dw is None else rate * dw[c, p]
+        return out
+
+    def _trueValues(self, n, frames, edgeBase, origins, windowed, window, radius, rows, m, dm, points, centerIsB):
+        """Phase 4 of evaluate (trueDistance): the pairs whose value changes,
+        as (rows f, clearance, points on a and b, gradient).  m, dm: the
+        clearances so far and their gradients; points: their closest points on
+        a and b, the one on b's center line where centerIsB, otherwise the one
+        on a's."""
+        fc, fp, ka, kb = rows
+        nothing = np.empty(0, dtype=int), np.empty(0), np.empty((0, 3)), np.empty((0, 3)), np.empty((0, n))
+        rMin = np.minimum(radius[ka], radius[kb])
+        capsule = np.array([getattr(obj, 'capsule', False) for obj in self.objects])
+        f = np.nonzero((m < self.TRUE_REACH_RADII[1] * rMin) & (m > self.TRUE_DEPTH_RADII[1] * rMin)
+                       & ~capsule[ka] & ~capsule[kb])[0]
+        if not len(f):
+            return nothing
+        c, p, r = fc[f], fp[f], rMin[f]
+        K, F = len(self.objects), len(f)
+        # every object needed, whole, then the cut ones (b's kept stretch, round where cut)
+        keys, inverse = np.unique(np.concatenate([ka[f] + K * c, kb[f] + K * c]), return_inverse=True)
+        shapes = self._configuredPieces(keys, edgeBase, origins)
+        chains, radii, roundEnds = [shape.pieces for shape in shapes], list(radius[keys % K]), [(False, False)] * len(keys)
+        shapeOf = list(range(len(keys)))
+        source = [(range(len(chain)), [0.0] * len(chain)) for chain in chains]   # per piece: its whole piece, and start
+        ta, tb = inverse[:F].copy(), inverse[F:].copy()
+        cuts = {}
+        for i in np.nonzero(windowed[c, p])[0]:
+            whole = tb[i]
+            cuts[i] = self._cuts(shapes[whole], c[i], p[i], window)
+            length = sum(piece.length for piece in chains[whole])
+            chain, index, start = clipPieces(chains[whole], *(cuts[i][e][0] if e in cuts[i] else e * length for e in (0, 1)))
+            tb[i] = len(chains)
+            if not chain:                               # nothing left: keep m
+                tb[i] = whole
+                r[i] = -1.0
+                continue
+            chains.append(chain)
+            source.append((index, start))
+            shapeOf.append(whole)
+            radii.append(radii[whole])
+            roundEnds.append((0 in cuts[i], 1 in cuts[i]))
+        tubes = Tubes(chains, radii, roundEnds)
+
+        # m is the true distance if the contact it measures, the center-line
+        # point moved r towards the other part, is a point of its own part (D
+        # exceeds m by at most the sum of what these two distances exceed)
+        onB = centerIsB[f]
+        tx, ty = np.where(onB, tb, ta), np.where(onB, ta, tb)
+        center = np.where(onB[:, None], points[1][f], points[0][f])
+        X = center - tubes.r[tx][:, None] * distance(tubes, ty, center).normal
+        excess = np.maximum(distance(tubes, tx, X, False), 0) + distance(tubes, ty, X, False) - m[f]
+        search = np.nonzero((excess > self.TRUE_TOL_RADII * r) & (r > 0))[0]
+        self.lastSearched = len(search)
+        if not len(search):
+            return nothing
+        found = minimizeOverSurfaces(tubes, ta[search], tb[search])
+        higher = found.value > m[f[search]]
+        search = search[higher]
+        if not len(search):
+            return nothing
+        D, side, piece, along, X, ball = (x[higher] for x in (found.value, found.side, found.piece, found.along,
+                                                              found.point, found.ball))
+        tx, ty = np.where(side == 1, tb[search], ta[search]), np.where(side == 1, ta[search], tb[search])
+        closest = distance(tubes, ty, X)
+
+        def job(t, i, kind, piece_, fraction, point):   # on the whole object (see _materialJacobians)
+            index, start = source[t]
+            whole = shapes[shapeOf[t]]
+            k = index[piece_]
+            fraction = (start[piece_] + fraction * tubes.L[t, piece_]) / whole.pieces[k].length
+            # (exactly 0 or 1 at its ends, which decides what the point is rigid with)
+            fraction = 0.0 if fraction < 1e-12 else 1.0 if fraction > 1 - 1e-12 else float(fraction)
+            return int(keys[shapeOf[t]] % K), int(c[i]), whole, kind, int(k), fraction, point
+        jobs = [job(tx[j], i, SIDE if ball[j] else SURFACE, piece[j], along[j] / tubes.L[tx[j], piece[j]], X[j])
+                for j, i in enumerate(search)]
+        S = len(search)
+        features = self._nearestSurfaces(tubes, tx, ty, X, D, piece, along, closest, ball,
+                                         np.where(D < -0.1 * r[search], 1e-4, 1e-5) * r[search])
+        jobs += [job(ty[j], search[j], int(z.kind[j]), z.piece[j], z.fraction[j], z.z[j]) for j, z, _ in features]
+        J = self._materialJacobians(jobs, n, frames, edgeBase, origins)
+        Jx = J[:S]
+        for j, i in enumerate(search):                  # the ball on a cut end moves with the cut
+            if ball[j]:
+                end = int(along[j] > 0)
+                moves = cuts[i][end][1]
+                if moves is not None:
+                    outward = tubes.discN[tx[j], piece[j], end]
+                    Jx[j] += np.outer(outward if end else -outward, moves)
+        dD = np.zeros((S, n))
+        for (j, z, weight), Jz in zip(features, J[S:]):
+            dD[j] += weight * (z.normal[j] @ (Jx[j] - Jz))
+        # on the other's center line D is at its lowest, whichever way the parts move
+        dD[(D <= -tubes.r[ty] * (1 - 1e-4)) & ~ball] = 0.0
+
+        # between the limits: D; beyond them back to m
+        rows_, r = f[search], r[search]
+        m_, dm_ = m[rows_], dm[rows_]
+        w, dw = self.trueShare(m_, r)
+        value = m_ + w * (D - m_)
+        gradient = (1 - w)[:, None] * dm_ + w[:, None] * dD + (dw * (D - m_))[:, None] * dm_
+        xOnB = (side == 1)[:, None]
+        return rows_, value, np.where(xOnB, closest.z, X), np.where(xOnB, X, closest.z), gradient
+
+    @classmethod
+    def trueShare(cls, m, r):
+        """trueDistance's value is m + w (D - m): w and dw/dm.  1 where D
+        counts in full, 0 where m does (TRUE_REACH_RADII, TRUE_DEPTH_RADII)."""
+        def ramp(x, whole, none):                       # 1 at `whole`, 0 at `none`, smooth
+            u = np.clip((x - none) / (whole - none), 0, 1)
+            return u * u * (3 - 2 * u), 6 * u * (1 - u) / (whole - none)
+        (w, dw), (w2, dw2) = ramp(m / r, *cls.TRUE_REACH_RADII), ramp(m / r, *cls.TRUE_DEPTH_RADII)
+        return w * w2, (dw * w2 + w * dw2) / r
+
+    @staticmethod
+    def _nearestSurfaces(tubes, tx, ty, X, D, piece, along, closest, ball, tolerance) -> list:
+        """For each deepest surface point X[j] of tube tx[j] in tube ty[j]: the
+        surfaces of ty it is nearest to, as (j, Closest, weight).  Usually one
+        (closest), weight 1.  When parts overlap, X can be equally deep below
+        several (the side and an end disc where two rims cross, both end discs
+        midway between them); being the deepest point, it then has no direction
+        along its own surface that leads away from all, so the derivative of D
+        is their mean, weighted so that it vanishes along that surface."""
+        inside = np.nonzero((D < 0) & ~ball)[0]
+        each = [distance(tubes, ty, X, depthTo=which) for which in ('side', 'start', 'end')] if len(inside) else []
+        total = tubes.S[tx, -1]
+        s = tubes.S[tx, piece] + along
+        onRim = (s <= 1e-7 * total) | (s >= total * (1 - 1e-7))
+        center, tangent, _, _ = tubes.at(tx, s)
+        out = []
+        for j in range(len(X)):
+            active = [z for z in each if abs(z.distance[j] - D[j]) < tolerance[j]] if D[j] < 0 and not ball[j] else []
+            if len(active) < 2:
+                out.append((j, closest, 1.0))
+                continue
+            along_ = [np.cross(tangent[j], X[j] - center[j]) / tubes.r[tx[j]]]
+            if not onRim[j]:
+                along_.append(tangent[j])
+            slopes = np.array([[direction @ z.normal[j] for z in active] for direction in along_])
+            weights, _ = nnls(np.vstack([slopes, 1e3 * np.ones(len(active))]), np.append(np.zeros(len(slopes)), 1e3))
+            out += [(j, z, w / weights.sum()) for z, w in zip(active, weights) if w > 0]
+        return out
 
     def _materialJacobians(self, jobs, n, frames, edgeBase, origins):
         """dp/dq (len(jobs), 3, n) of points of tubes of pieces.  Each job is
         (object, configuration, its _Pieces, kind, piece, fraction, point): on
-        a center line (SIDE) the point at a fixed fraction of its piece; on a
-        disc or a bend's ball, a point rigid with that end of the piece."""
+        a center line (SIDE) the point at a fixed fraction of its piece, on
+        the side itself (SURFACE) a point rigid with the cross section there;
+        on a disc or a bend's ball, a point rigid with that end of the piece."""
         out = np.zeros((len(jobs), 3, n))
         groups = {}
         for row, (k, c, shape, kind, piece, fraction, point) in enumerate(jobs):
@@ -790,18 +971,20 @@ class TreeClearance:
                 joint = shape.index[piece]              # in the section's chain
                 # (the edge's own end points are rigid with its end frames too)
                 atEdgeEnd = (piece == 0 and fraction <= 0) or (piece == len(shape.index) - 1 and fraction >= 1)
-                rigid = kind != SIDE or atEdgeEnd
+                rigid = kind not in (SIDE, SURFACE) or atEdgeEnd
                 after = shape.ends[piece][int(fraction > 0.5)] if rigid else joint
                 groups.setdefault((k, after, rigid), []).append((row, g[:3, :3], g[:3, :3].T @ (point - g[:3, 3]), fraction))
             elif kind == SIDE:
                 a, b = (self._vertexJacobian(obj.vertices[shape.index[piece] + e], G, origins, n) for e in (0, 1))
                 out[row] = (1 - fraction) * a + fraction * b
             else:
-                for weight, node, which, body in obj.vertices[shape.index[piece] + (1 if fraction > 0.5 else 0)]:
-                    g, attached = G[body], frames[node][which]
-                    world = g[:3, :3].T @ (point - g[:3, 3])
-                    _, Jw = attached.pointsAndJacobian(attached.T[:3, :3].T @ (world - attached.T[:3, 3]), n)
-                    out[row] += weight * (g[:3, :3] @ Jw[0])
+                ends = ((0, 1 - fraction), (1, fraction)) if kind == SURFACE else ((int(fraction > 0.5), 1.0),)
+                for end, share in ends:
+                    for weight, node, which, body in obj.vertices[shape.index[piece] + end] if share else ():
+                        g, attached = G[body], frames[node][which]
+                        world = g[:3, :3].T @ (point - g[:3, 3])
+                        _, Jw = attached.pointsAndJacobian(attached.T[:3, :3].T @ (world - attached.T[:3, 3]), n)
+                        out[row] += share * weight * (g[:3, :3] @ Jw[0])
         for (k, joint, rigid), members in groups.items():
             base = edgeBase[k]
             row, R, points, fraction = (np.array(col) for col in zip(*members))
@@ -833,7 +1016,8 @@ class TreeClearance:
         An optimizer only needs the pairs near contact.  Pairs whose window
         leaves nothing are not measured either.
 
-        In three phases: the closest samples of each pair (k-d trees, one
+        In three phases (a fourth with trueDistance: _trueValues, the search over
+        the surfaces of the pairs near contact): the closest samples of each pair (k-d trees, one
         query per pair); the closest points on the segments around them (one
         vectorized call for every pair in every configuration); and the
         derivatives of the points those lie between (an edge sample's in
@@ -942,12 +1126,14 @@ class TreeClearance:
         # Phase 2b (flatEnds): the one-sided flat-ended values (see the class
         # docstring); their gradients replace the round ones after phase 3.
         flatRows, flatGradient = np.empty(0, dtype=int), None
+        centerIsB = np.zeros(len(fp), dtype=bool)       # which closest point is the center-line one (either, if round)
         if self.flatEnds:
-            flatRows, value, xA, xB, flatGradient = self._flatValues(
+            flatRows, value, xA, xB, flatGradient, centerIsA = self._flatValues(
                 n, views, viewC, viewK, frames, edgeBase, origins, windowed, (winLo, winHi, dLo, dHi), radius,
                 (fc, fp, fva, fvb, pairA[fp], pairB[fp]), (ia, ib, s, t, pa, pb), clearance[fc, fp])
             clearance[fc[flatRows], fp[flatRows]] = value
             pointsA[fc[flatRows], fp[flatRows]], pointsB[fc[flatRows], fp[flatRows]] = xA, xB
+            centerIsB[flatRows] = ~centerIsA
         self.lastFlatEnds = len(flatRows)
 
         # Phase 3: derivatives of the segments' end points, grouped by object.
@@ -988,6 +1174,15 @@ class TreeClearance:
         gradient[fc, fp] = np.einsum('fi,fin->fn', unit, dpa - dpb)
         if len(flatRows):
             gradient[fc[flatRows], fp[flatRows]] = flatGradient
+
+        # Phase 4 (trueDistance): the true distance where ends are involved.
+        self.lastSearched = 0
+        if self.trueDistance:
+            trueRows, value, xA, xB, trueGradient = self._trueValues(
+                n, frames, edgeBase, origins, windowed, (winLo, winHi, dLo, dHi), radius, (fc, fp, pairA[fp], pairB[fp]),
+                clearance[fc, fp], gradient[fc, fp], (pointsA[fc, fp], pointsB[fc, fp]), centerIsB)
+            at = fc[trueRows], fp[trueRows]
+            clearance[at], gradient[at], pointsA[at], pointsB[at] = value, trueGradient, xA, xB
         return ClearanceResult(clearance, gradient, pointsA, pointsB)
 
 
@@ -1056,7 +1251,8 @@ def _jointPartLengths(tree: KinematicTree) -> tuple:
 
 
 def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = None,
-                       spacing: Optional[float] = None, rootOnAxis: bool = True, flatEnds: bool = False):
+                       spacing: Optional[float] = None, rootOnAxis: bool = True, flatEnds: bool = False,
+                       trueDistance: bool = False):
     """The TreeClearance of a KinematicTree's collision pairs in the given
     configurations (default: the current one), over the TreeModel of
     toPathTree(tree).  spacing: sample spacing along the center lines
@@ -1074,7 +1270,8 @@ def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = Non
     and a center line of curvature <= 1/r has a chord of at least 2r there,
     so the clearance does not jump as pairs come and go.
 
-    flatEnds: measure with flat ends, as KinematicTree.collision does (see
+    flatEnds: measure with flat ends, as KinematicTree.collision does;
+    trueDistance: and by the true distance between the parts (see
     TreeClearance).
 
     Returns (clearance, model, pairs): pairs[p] = (x, y), the indices into
@@ -1245,7 +1442,7 @@ def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = Non
     root = tree.Joints[0]
     rootProximal = {nodeName(0): np.linalg.inv(root.ProximalDubinsFrame().A) @ root.DubinsFrame().A}
     clearance = TreeClearance(model, objects, pairs, bodyTransforms(tree, configurations), labels,
-                              rootProximal, windows, flatEnds, spacing=spacing)
+                              rootProximal, windows, flatEnds, spacing=spacing, trueDistance=trueDistance)
     return clearance, model, pairs
 
 
