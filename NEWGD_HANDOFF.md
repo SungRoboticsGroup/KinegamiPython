@@ -448,6 +448,59 @@ close up with KinematicTree's verdict on it.  What was found:
   and the plain optimizer are barely affected.  The scripts set
   `OPENBLAS_NUM_THREADS=1`.
 
+## The adaptive schedule against fixed N (`scheduleStudy.py`, 2026-12-23)
+96 cases: random trees seeds 200-299 with 4-7 joints (56; `--all` adds
+8-10) and gimbal chains seeds 300-339 with 4-8 real joints (40), the
+benchmark's sets.  Per case: the full length-only descent, its profile
+(smallest clearance and motion at every recorded state meeting the node
+conditions), then `searchCollisionFree` with `checkEvery='auto'`
+(adaptive), N = 1, 5, 20, 100, and `search='binary'`.  N = 1 checks every
+such state: the ground truth.  Where a method's state differed, the
+collision-avoiding run (`'always'`, `q_initial` = the state) from both.
+Output `save/overnight/2026-12-23/schedule/` (schedule.md, schedule.png,
+results.jsonl, profiles/, trees/ with `<label>_from<state>.tree`).
+
+| kind | method | finds N = 1's state | median evaluations |
+|---|---|---|---|
+| trees (56) | N = 1 | 56 | 80 |
+| | N = 5 | 56 | 20 |
+| | N = 20 | 55 | 10 |
+| | N = 100 | 49 | 9 |
+| | **adaptive** | **56** | 15 |
+| | binary | 43 | 10 |
+| chains (40) | N = 1 | 40 | 244 |
+| | N = 5 / 20 | 40 / 40 | 52 / 18 |
+| | N = 100 | 39 | 10 |
+| | **adaptive** | **40** | 26 |
+| | binary | 37 | 12 |
+
+- **Adaptive never missed the first collision**; fixed N did, through
+  real pass-throughs between two collision-free checks, as deep as 2 r
+  (seed294: states 24-40 at -2.0 between N = 100's checks 0 and 100;
+  seed210: 1-12 at -0.47 between N = 20's checks 0 and 20).
+- The length-only descent collides at all on 46/56 trees and 28/40 chains;
+  8 trees (no chain) start colliding.
+- **The first collision is not always the best start.**  From a later
+  state: seed297 (start collides) 41.80 from N = 100's state 508 against
+  68.96 from N = 1's state 164; seed210 16.97 against 17.63; seed252
+  (binary) 20.92 against 22.35.  Earlier is better elsewhere, and where a
+  method finds no state (seed283: start collides and N = 100 never checks
+  a collision-free state) the fallback, `'always'` from the tree, gave up
+  at 271.05 with 4 collisions, against a valid 28.51 from N = 1's state.
+  Every other collision-avoiding run was valid.
+- **"Unguarded steps" are not single steps** (`--unguarded`, 85 cases): all
+  193 walk steps moving a point more than 2r (up to 62 r) pass over recorded
+  states whose node conditions are off by more than 1e-4 (median 26
+  states, errors up to 2.3e-2), which the walk skips.  No single optimizer
+  step moved a point 2r.  On chains, the first 30-190 states of every
+  descent miss the node conditions.  At those skipped states, one
+  collision was hidden: seed283, states 54-167 reach -0.34 (node error up
+  to 2.3e-3) between collision-free ends, missed by every method, N = 1
+  included.  States linearly interpolated in q collide in 23 more steps,
+  but the descent does not pass there.  A schedule that also measured
+  motion at, and checked, the states missing the node conditions would see
+  such a pass-through; whether to do that is open.
+
 ## Comparison (`compareCollisionAvoidance.py`, 2026-12-22)
 Six random trees, 4 configurations each (current + 3 random, seed 7); link
 lengths, all checked on the rebuilt KinematicTree (every converged
@@ -1018,12 +1071,12 @@ In the order planned:
    PSO to try to escape to a lower one.
 6. **NewGD:** merge `inequality-constraints` into NewGD's `main` (after
    review; both branches are pushed).
-7. Smaller items: a retention policy for `save/runs/`; per-pair
-   evaluation cost.  (Checking collisions during the length-only run: done,
-   `collisionCheck='adaptive'`.)  The periodic search's unguarded single steps (a
-   point moving more than 2r in one step, about one per descent) could hide
-   a pass-through; capping the length-only run's step while the rule runs
-   would remove them.
+7. Smaller items: per-pair evaluation cost.  (Done: checking collisions
+   during the length-only run, `collisionCheck='adaptive'`; pruning run
+   records, `pruneRuns.py`.)  The periodic schedule's "unguarded steps"
+   turned out to be stretches of states missing the node conditions, which
+   it skips (see the adaptive-schedule section): checking those too would
+   have caught the one pass-through found (seed283).
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python
