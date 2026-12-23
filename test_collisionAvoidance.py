@@ -4,8 +4,8 @@ Tests for collision-avoiding link-length optimization
 
 Each result is checked on the tree rebuilt as a KinematicTree, not on the
 optimizer's own numbers: KinematicTree.detectCollisions in every configuration
-(run.collisions), the exact clearance of every pair it checks
-(test_tubeClearance.referenceClearances), and the node conditions on the
+(run.collisions), the exact flat-ended clearance of the closest pairs it checks
+(test_tubeClearance.smallestFlatClearances), and the node conditions on the
 returned PathTree.
 
 Run: python test_collisionAvoidance.py  (about 1-2 minutes; --slow adds a 4-minute test)
@@ -24,8 +24,7 @@ from dubinsGradientDescent import (DEFAULT_FEASIBLE_WITHIN, DEFAULT_MARGIN_RADII
                                    optimizeTreeLength, searchCollisionFree, toPathTree)
 from dubins_gd import optimize_tree
 from test_dubinsGradientDescent import randomTree
-from test_tubeClearance import randomConfigurations, referenceClearances
-from tubeClearance import buildTreeClearance
+from test_tubeClearance import randomConfigurations, smallestFlatClearances
 
 
 def checkValid(label, tree, run, configurations):
@@ -33,8 +32,7 @@ def checkValid(label, tree, run, configurations):
     and satisfies the node conditions."""
     assert run.result.converged, f"{label}: {run.result.message}"
     assert run.collisions == [0] * len(configurations), f"{label}: collisions {run.collisions}"
-    reference = referenceClearances(tree, configurations, buildTreeClearance(tree, configurations)[2])
-    smallest = reference[np.isfinite(reference)].min()
+    smallest = smallestFlatClearances(tree, configurations).min()
     # the clearance error budget (dubinsGradientDescent.clearanceErrorBudget)
     # keeps the exact clearance within KinematicTree's contact tolerance
     assert smallest > -tree.CONTACT_TOLERANCE * tree.r, f"{label}: exact clearance {smallest:.2e}"

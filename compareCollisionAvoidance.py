@@ -12,7 +12,7 @@ Compare ways of optimizing link length on random trees, each checked for validit
                   binary search back to it, for the first collision
 
 Usage:
-    python compareCollisionAvoidance.py [tree labels ...] [--configs N] [--seed S] [--flat-ends] [--out DIR]
+    python compareCollisionAvoidance.py [tree labels ...] [--configs N] [--seed S] [--round-ends] [--out DIR]
 
 Trees are test_dubinsGradientDescent.randomTree, labeled seed<seed>_<joints>joints
 (default: the six below); configurations are each tree's current one plus N random ones
@@ -21,9 +21,8 @@ Trees are test_dubinsGradientDescent.randomTree, labeled seed<seed>_<joints>join
 For each result it prints the total link length, time (two-stage includes the
 length-only stage), iterations, and checks on the tree rebuilt as a KinematicTree:
 - cond: the node condition error on the gap-free tree the optimizer returns,
-- min clr: the smallest exact clearance over every pair KinematicTree checks, in every
-  configuration (test_tubeClearance.referenceClearances; round-ended tubes, so slightly
-  conservative at flat ends),
+- min clr: the smallest exact flat-ended clearance over the pairs KinematicTree checks, in
+  every configuration (test_tubeClearance.smallestFlatClearances),
 - KT collisions: KinematicTree.detectCollisions, summed over the configurations,
 - feasible: how many recorded states satisfied the node conditions and every clearance,
 and why the run stopped.
@@ -49,18 +48,16 @@ import numpy as np
 
 from dubinsGradientDescent import optimizeTreeLength
 from test_dubinsGradientDescent import randomTree
-from test_tubeClearance import randomConfigurations, referenceClearances
-from tubeClearance import buildTreeClearance
+from test_tubeClearance import randomConfigurations, smallestFlatClearances
 
 TREES = {f"seed{seed}_{n}joints": (seed, n, branching)
          for seed, n, branching in [(0, 4, 0.0), (1, 5, 0.5), (3, 7, 0.7), (11, 6, 0.5), (5, 6, 0.3), (8, 7, 0.5)]}
 OUT = os.path.join('save', 'collisionAvoidance', 'compare')
-FLAT = False
+FLAT = True
 
 
 def check(tree, run, configurations, seconds):
     r = run.result
-    reference = referenceClearances(tree, configurations, buildTreeClearance(tree, configurations)[2])
     collisions = 0
     for configuration in configurations:
         moved = copy.deepcopy(tree)
@@ -69,10 +66,9 @@ def check(tree, run, configurations, seconds):
     g = (np.array(r.inequality_min_history) if len(r.inequality_min_history)
          else np.zeros(len(r.path_length_history)))
     feasible = np.sum((np.array(r.constraint_error_history) < 1e-4) & ~(g < -1e-4))
-    finite = reference[np.isfinite(reference)]
     return (f"links {run.tree_after.edge_length():8.3f}  {seconds:6.1f} s  {r.n_iter:5d} it  "
             f"cond {run.tree_after.condition_error_norm():.0e}  "
-            f"min clr {finite.min() if finite.size else np.inf:+.1e}  KT collisions {collisions}  "
+            f"min clr {smallestFlatClearances(tree, configurations).min():+.1e}  KT collisions {collisions}  "
             f"feasible {feasible}/{len(r.path_length_history)}  {r.message}")
 
 
@@ -81,12 +77,12 @@ def main():
     parser.add_argument('labels', nargs='*', default=list(TREES))
     parser.add_argument('--configs', type=int, default=3)
     parser.add_argument('--seed', type=int, default=7)
-    parser.add_argument('--flat-ends', action='store_true', help='collision-avoiding runs with flatEnds=True')
+    parser.add_argument('--round-ends', action='store_true', help='collision-avoiding runs with flatEnds=False')
     parser.add_argument('--out', default=None)
     args = parser.parse_args()
     global OUT, FLAT
     OUT = args.out or OUT
-    FLAT = args.flat_ends
+    FLAT = not args.round_ends
     os.makedirs(OUT, exist_ok=True)
 
     for label in args.labels:

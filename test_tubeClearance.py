@@ -504,6 +504,25 @@ def exactFlatMeasure(tubeX, tubeY, keep=None):
     return max(oneSided(X, tubeX.r, Y, tubeY.r, isCapsule(tubeY)), oneSided(Y, tubeY.r, X, tubeX.r, isCapsule(tubeX)))
 
 
+def smallestFlatClearances(tree, configurations):
+    """Per configuration, the smallest clearance over KinematicTree's pairs by
+    its own measure with exact flat-ended distances (exactFlatMeasure): the
+    check of a collision-avoiding result (inf without pairs).  Only the pairs
+    TreeClearance puts within 2e-3 r of the smallest are measured, more than
+    its error budget (4.7e-4 r)."""
+    clearance, _, pairs = buildTreeClearance(tree, configurations, spacing=tree.r / 20, flatEnds=True)
+    sampled = clearance.evaluate().clearance
+    out = np.full(len(configurations), np.inf)
+    for c, configuration in enumerate(configurations):
+        near = np.nonzero(np.isfinite(sampled[c]) & (sampled[c] <= sampled[c].min() + 2e-3 * tree.r))[0]
+        if len(near):
+            moved = copy.deepcopy(tree)
+            moved.setConfiguration(list(configuration))
+            candidates = checkedPairs(moved, pairs)
+            out[c] = min(exactFlatMeasure(*candidates[p][2:5]) for p in near)
+    return out
+
+
 def exactKinegamiMeasure(tubeX, tubeY, spacing=None):
     """KinematicTree.collision's measure for a pair without a window,
     max(d1, d2), with exact flat-ended distances instead of its sdfs (its

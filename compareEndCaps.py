@@ -1,6 +1,6 @@
 """
 Round against flat end caps in whole optimization runs: two result folders of
-benchmarkCollisionAvoidance.py (same trees and defaults, one with --flat-ends).
+benchmarkCollisionAvoidance.py (same trees and defaults, one with --round-ends).
 
 Usage:
     python compareEndCaps.py ROUND_DIR FLAT_DIR [--workers 4] [--out DIR]
@@ -8,8 +8,7 @@ Usage:
 For every flat result it checks validity on the saved tree, rebuilt as a KinematicTree:
 node condition error, KinematicTree's collisions (both from results.jsonl), and the
 smallest exact flat-ended clearance over every pair in every configuration
-(test_tubeClearance.exactFlatMeasure on the pairs TreeClearance puts within 0.01 r of
-contact, or on the closest one).  Writes OUT/endCaps.png and OUT/endCaps.md (default OUT:
+(test_tubeClearance.smallestFlatClearances).  Writes OUT/endCaps.png and OUT/endCaps.md (default OUT:
 FLAT_DIR's parent).
 """
 import os
@@ -17,7 +16,6 @@ os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 os.environ.setdefault('OMP_NUM_THREADS', '1')
 
 import argparse
-import copy
 import json
 import multiprocessing
 import warnings
@@ -40,22 +38,10 @@ def smallestFlatClearance(job):
     """(label, variant, smallest exact flat-ended clearance in r) of a saved result."""
     directory, label, variant = job
     from plotFlatEndAccuracy import load
-    from test_tubeClearance import exactFlatMeasure
-    from tubeClearance import buildTreeClearance, checkedPairs
+    from test_tubeClearance import smallestFlatClearances
     warnings.simplefilter('ignore')
     tree, configurations = load(os.path.join(directory, 'trees', f"{label}_{variant}.tree"), None)
-    clearance, _, pairs = buildTreeClearance(tree, configurations, spacing=tree.r / 20, flatEnds=True)
-    values = clearance.evaluate().clearance
-    check = values < 0.01 * tree.r
-    check[np.unravel_index(np.argmin(values), values.shape)] = True
-    smallest = np.inf
-    for c, configuration in enumerate(configurations):
-        if check[c].any():
-            moved = copy.deepcopy(tree)
-            moved.setConfiguration(list(configuration))
-            candidates = checkedPairs(moved, pairs)
-            for p in np.nonzero(check[c])[0]:
-                smallest = min(smallest, exactFlatMeasure(*candidates[p][2:5]) / tree.r)
+    smallest = smallestFlatClearances(tree, configurations).min() / tree.r
     return label, variant, float(smallest)
 
 

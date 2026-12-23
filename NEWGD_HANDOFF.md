@@ -244,7 +244,7 @@ close up with KinematicTree's verdict on it.  What was found:
   a fresh build to 4e-9; gradients to 1.4e-8.  `buildTreeClearance` now
   returns the structure pairs; `checkedPairs(tree, pairs)` gives
   KinematicTree's candidate for each in a configuration.
-- **Round end caps -> `flatEnds=True` (option, default off):**
+- **Round end caps -> `flatEnds=True` (the default since 2026-12-22):**
   - Measured first (`measureEndCaps.py`): of 317 contacts on the 22
     collision-avoiding results of the six-tree comparison, 250 (79%) were
     set by a round end cap (a closest point at a physical end with the
@@ -587,6 +587,8 @@ trees) against the round benchmark (`save/benchmark_maxviol0.01/`), by
   39.266, seed8 64.092 / 63.327, seed11 19.483 / 18.971.  Two-stage gives up
   on seed3 with flat ends only, and on seed5 and seed8 with either.  Flat
   ends do not escape the local minima PSO avoids (seed5, seed8).
+- Flat ends became the default after these runs: the scripts' `--flat-ends`
+  flag is now the default, and `--round-ends` gives the old behaviour.
 - The runs used the flat clearance as of commit 1ac3961c; the later change
   (tips and end effectors as capsules) does not affect these trees.  Other
   jobs shared the machine, so the times are approximate.
@@ -685,13 +687,14 @@ evaluation; parts shorter than 1e-5 are skipped, as KinematicTree does.
 collision test measures max(d1, d2), d1 the distance from one part's center
 line to the other part as a flat-ended solid, less the first part's radius
 (and d2 the other way round), and lets two parts touch end to end unless
-their end discs cross.  The default clearance is round-ended (each end is a
-hemisphere), a lower bound on KinematicTree's measure: conservative, and
-smooth.  Round caps set 79% of the contacts of collision-avoiding results on
-the benchmark trees.  `flatEnds=True` (optional) measures as KinematicTree
-does, with closed-form distances to the true flat-ended solids
-(`flatEndDistance.py`), except that the end-to-end exemption is not modelled
-(conservative).
+their end discs cross.  `flatEnds=True` (`optimizeTreeLength`'s default since
+2026-12-22) measures the same, with closed-form distances to the true
+flat-ended solids (`flatEndDistance.py`), except that the end-to-end
+exemption is not modelled (conservative).  `flatEnds=False` treats each end
+as a hemisphere, a lower bound on KinematicTree's measure: conservative and
+smooth, but round caps set 79% of the contacts of collision-avoiding results
+on the benchmark trees.  (`buildTreeClearance` alone still defaults to round
+ends; the round clearance is the first phase of the flat one.)
 
 **Sampling** (spacing h; `optimizeTreeLength`'s default is derived from
 the error budget below, `defaultSpacing`: r/20 at the defaults;
@@ -823,18 +826,13 @@ Gradient-descent integration only; Kinegami's own known issues are in
   quoted; the 10-tree end-to-end
   comparison (`save/refinement/endToEnd.md`) shows the direction (margin 0:
   total length 297.8 against 322.0).
-- **Round end caps are conservative.**  The default clearance is
-  round-ended while KinematicTree's tubes are flat-ended, so the optimizer
-  keeps apart tubes Kinegami would let touch: seed123's length-only result
-  (9.91) has no KinematicTree collision but round-cap overlaps of -0.55 r,
-  and gradient descent ends at 10.24; seed101's two-stage was pushed from
-  19.99 into a minimum at 32.3.  `start='auto'` also never returns the
-  length-only result as it is, even when it passes KinematicTree's check.
-- **Flat end caps are not the default yet** (`flatEnds=True`), although the
-  evidence favours them ("Flat against round end caps on the current
-  defaults"): the choice is the user's.  Remaining limits: evaluation costs
-  2x the round one, and KinematicTree's end-to-end exemption is not modelled
-  (conservative; it decided no result on 100 trees).
+- **Flat end caps (the default) are conservative end to end.**
+  KinematicTree's exemption for parts touching end to end is not modelled;
+  it decided no result on 100 trees.  Evaluation costs 2x the round one
+  (`flatEnds=False`).
+- **`start='auto'` never returns the length-only result as it is**, even
+  when it passes KinematicTree's check (with flat ends two-stage then
+  usually stays there, as on seed123).
 - **Evaluation cost** is mostly fixed per pair (k-d queries, preparing each
   object per configuration), so coarser sampling saves little; the error
   budget fixes the spacing at r/20 anyway.
@@ -860,9 +858,9 @@ In the order planned:
    23, median 18 s, the cheapest collision-avoiding strategy), and
    whether to return the length-only result when it already passes
    KinematicTree's check (cheap: one detectCollisions per configuration).
-3. **Flat end caps:** decide whether `flatEnds=True` becomes the default
-   (recommended: never longer than round on the 25 benchmark trees, 6.8%
-   shorter in total with `start='auto'`, always valid, 1.5x the time).
+3. **Flat end caps** are the default (user, 2026-12-22).  Next: the true
+   distance between flat-ended solids where two ends meet, instead of the
+   one-sided max(d1, d2), which would replace the end-to-end exemption.
 4. **Many more trees** (larger and more varied benchmarks) to understand
    where gradient descent does well and badly.
 5. **PSO with gradient descent:** deferred (user, 2026-12-22) until (1)-(4).

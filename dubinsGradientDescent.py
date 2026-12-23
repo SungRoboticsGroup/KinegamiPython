@@ -292,7 +292,7 @@ def fromPathTree(tree: KinematicTree, pathTree: PathTree, inPlace: bool = False)
 def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = None,
                         margin: float = 0.0, cutoff: Optional[float] = None,
                         spacing: Optional[float] = None, ignoreInitialOverlaps: bool = False,
-                        rootOnAxis: bool = True, flatEnds: bool = False):
+                        rootOnAxis: bool = True, flatEnds: bool = True):
     """The tubes' clearances (tubeClearance.py) as inequality constraints for
     dubins_gd.optimize_tree: g = clearance - margin >= 0 for every pair
     KinematicTree checks, in every configuration (default: the current one).
@@ -549,7 +549,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
                        cutoff: Optional[float] = None, spacing: Optional[float] = None,
                        ignoreInitialOverlaps: bool = False, checkCollisions: Optional[bool] = None,
                        start: str = 'tree', search: str = 'binary', checkEvery='auto',
-                       flatEnds: bool = False, record=True, checkpointEvery: Optional[int] = None,
+                       flatEnds: bool = True, record=True, checkpointEvery: Optional[int] = None,
                        **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
@@ -560,9 +560,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     avoidCollisions: also keep the tubes from overlapping (clearance >=
     margin) in every configuration given (default: the current one), as
     inequality constraints (clearanceInequality; cutoff, spacing and
-    ignoreInitialOverlaps go to it).  The clearance treats tubes as
-    round-ended, so it is slightly conservative next to flat ends.  Without
-    it, collisions are not checked.  With it:
+    ignoreInitialOverlaps go to it).  Without it, collisions are not
+    checked.  With it:
     - margin defaults to DEFAULT_MARGIN_RADII * r (0), so exact contacts (a
       link's U-turn alongside its parent joint, clearance 0) are feasible
       (any margin <= inequality_tol is);
@@ -617,10 +616,12 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, avoidCollis
     'search' or 'direct'), run.attempts every run made as (strategy,
     message, link length).
 
-    flatEnds (with avoidCollisions): measure clearances with flat ends, as
-    KinematicTree.collision does (tubeClearance.TreeClearance), rather than
-    round ones; round end caps set most contacts of collision-avoiding
-    results (76% on six random trees).
+    flatEnds (with avoidCollisions; default True since 2026-12-22): measure
+    clearances with flat ends, as KinematicTree.collision does
+    (tubeClearance.TreeClearance).  False: treat tubes as round-ended, which
+    is conservative next to flat ends.  On 25 random trees with
+    start='auto', flat ends were never longer, 6.8% shorter in total and
+    always valid, at a median 1.5x the time.
 
     checkCollisions (default: avoidCollisions): run KinematicTree's own
     detectCollisions on the result in every configuration (about 0.2-0.4 s

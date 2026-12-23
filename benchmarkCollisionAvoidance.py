@@ -4,7 +4,7 @@ Benchmark of collision-avoiding link-length optimization on many random trees.
 Usage:
     python benchmarkCollisionAvoidance.py [--trees 25] [--first-seed 100] [--workers 8] [--out DIR]
     python benchmarkCollisionAvoidance.py --plot [--out DIR]
-    python benchmarkCollisionAvoidance.py --flat-ends --out save/overnight/benchmarkFlat
+    python benchmarkCollisionAvoidance.py --round-ends --out save/benchmarkRound
     python benchmarkCollisionAvoidance.py --max-violation 0.01 --out save/benchmark_maxviol
 
 For each tree (test_dubinsGradientDescent.randomTree with seed s, 4-8 joints and a
@@ -23,10 +23,11 @@ the stop message; node condition error on the returned PathTree; the smallest ex
 clearance over every pair KinematicTree checks in every configuration
 (test_tubeClearance.referenceClearances); KinematicTree.detectCollisions per configuration.
 
---flat-ends: the collision-avoiding variants measure clearances with flat end caps
-(optimizeTreeLength(flatEnds=True)); minClearance is still the round-ended exact
-clearance (it can be negative where only round caps overlap, which KinematicTree
-accepts), so judge validity by the collision counts.
+--round-ends: the collision-avoiding variants treat tubes as round-ended
+(optimizeTreeLength(flatEnds=False)).  minFlatClearance is the smallest exact flat-ended
+clearance (KinematicTree's measure), minClearance the round-ended one, which can be
+negative where only round caps overlap: judge validity by the former and the collision
+counts.  (Flat ends are the default since 2026-12-22; before, --flat-ends chose them.)
 
 Trees run in parallel worker processes; each finished tree is appended to
 DIR/results.jsonl (so an interrupted run keeps what it finished; rerunning skips trees
@@ -61,7 +62,7 @@ def treeSpec(seed):
 
 
 def measure(result, run, configurations, seconds):
-    from test_tubeClearance import referenceClearances
+    from test_tubeClearance import referenceClearances, smallestFlatClearances
     from tubeClearance import buildTreeClearance
     r = run.result
     reference = referenceClearances(result, configurations, buildTreeClearance(result, configurations)[2])
@@ -80,12 +81,13 @@ def measure(result, run, configurations, seconds):
                 seconds=float(seconds), converged=bool(r.converged), message=r.message,
                 iterations=int(r.n_iter), condition=float(run.tree_after.condition_error_norm()),
                 minClearance=float(finite.min()) if finite.size else None,
+                minFlatClearance=float(smallestFlatClearances(result, configurations).min()) if finite.size else None,
                 collisions=[int(c) for c in collisions], feasibleStates=feasible,
                 states=len(r.path_length_history), record=getattr(run, 'record', None),
                 recordingSeconds=float(getattr(run, 'recordingSeconds', 0.0)))
 
 
-def runTree(seed, out, flatEnds=False, maxViolation=None):
+def runTree(seed, out, flatEnds=True, maxViolation=None):
     from dubinsGradientDescent import optimizeTreeLength
     from test_dubinsGradientDescent import randomTree
     from test_tubeClearance import randomConfigurations
@@ -159,7 +161,7 @@ def run(args):
     seeds = [s for s in range(args.first_seed, args.first_seed + args.trees) if s not in done]
     print(f"{len(seeds)} trees to run ({len(done)} already in {path}), {args.workers} workers", flush=True)
     with multiprocessing.get_context('fork').Pool(args.workers) as pool:
-        for record in pool.imap_unordered(_runTree, [(s, args.out, args.flat_ends, args.max_violation) for s in seeds]):
+        for record in pool.imap_unordered(_runTree, [(s, args.out, not args.round_ends, args.max_violation) for s in seeds]):
             with open(path, 'a') as f:
                 f.write(json.dumps(record) + '\n')
             status = 'ERROR' if 'error' in record else ' '.join(
@@ -259,7 +261,7 @@ def main():
     parser.add_argument('--workers', type=int, default=8)
     parser.add_argument('--out', default=OUT)
     parser.add_argument('--plot', action='store_true')
-    parser.add_argument('--flat-ends', action='store_true')
+    parser.add_argument('--round-ends', action='store_true')
     parser.add_argument('--max-violation', type=float, default=None,
                         help="max_inequality_violation for the collision-avoiding runs, in r "
                              "(default: optimizeTreeLength's, 0.01)")

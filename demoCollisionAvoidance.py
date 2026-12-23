@@ -11,9 +11,8 @@ configurations are the tree's current one plus N random ones (default 3, seed 7)
 
 Checks, on each result rebuilt as a KinematicTree:
 - the node conditions on the gap-free tree the optimizer returns (condition_error_norm),
-- the exact clearance of every pair KinematicTree checks, in every configuration
-  (test_tubeClearance.referenceClearances, independent of the optimizer's sampled
-  clearance; tubes taken as round-ended, so slightly conservative at flat ends),
+- the smallest exact flat-ended clearance over the pairs KinematicTree checks, in every
+  configuration (test_tubeClearance.smallestFlatClearances),
 - KinematicTree.detectCollisions in every configuration,
 - during the run: how many recorded states were feasible, and why it stopped.
 
@@ -44,7 +43,7 @@ import matplotlib.pyplot as plt
 from KinematicTree import isWaypoint
 from dubinsGradientDescent import optimizeTreeLength
 from tubeClearance import buildTreeClearance
-from test_tubeClearance import trees, randomConfigurations, referenceClearances
+from test_tubeClearance import trees, randomConfigurations, smallestFlatClearances
 
 OVERLAP = -1e-3     # clearances below OVERLAP * r count as overlapping in the checks and figures
 
@@ -57,7 +56,7 @@ def configured(tree, configuration):
 
 def check(label, tree, run, configurations, seconds):
     r = run.result
-    reference = referenceClearances(tree, configurations, buildTreeClearance(tree, configurations)[2])
+    clearances = buildTreeClearance(tree, configurations, flatEnds=True)[0].evaluate().clearance
     collisions = [configured(tree, c).detectCollisions() for c in configurations]
     states = len(r.path_length_history)
     feasible = np.sum(np.array(r.constraint_error_history) < 1e-4)
@@ -69,10 +68,10 @@ def check(label, tree, run, configurations, seconds):
           f"{seconds:.1f} s, {r.n_iter} iterations; {r.message}")
     print(f"  node condition error on the returned tree: {run.tree_after.condition_error_norm():.1e}")
     print(f"  feasible recorded states: {feasible} of {states}")
-    mins = np.min(np.where(np.isfinite(reference), reference, np.inf), axis=1)
+    mins = smallestFlatClearances(tree, configurations)
     print(f"  smallest exact clearance per configuration: {np.array2string(mins, precision=4)}")
-    print(f"  pairs overlapping (exact clearance < {OVERLAP * tree.r:g}): "
-          f"{[int(np.sum(row < OVERLAP * tree.r)) for row in reference]}")
+    print(f"  pairs overlapping (sampled clearance < {OVERLAP * tree.r:g}): "
+          f"{[int(np.sum(row < OVERLAP * tree.r)) for row in clearances]}")
     print(f"  KinematicTree.detectCollisions per configuration: {collisions}")
 
 
@@ -133,7 +132,7 @@ def main():
     # --- configurations ---
     fig = plt.figure(figsize=(4 * len(configurations), 8))
     for row, (name, (result, _)) in enumerate(results.items()):
-        clearance, _, _ = buildTreeClearance(result, configurations)
+        clearance, _, _ = buildTreeClearance(result, configurations, flatEnds=True)
         ev = clearance.evaluate()
         for c, configuration in enumerate(configurations):
             ax = fig.add_subplot(2, len(configurations), row * len(configurations) + c + 1, projection='3d')
