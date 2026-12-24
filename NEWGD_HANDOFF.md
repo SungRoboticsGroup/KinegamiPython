@@ -1010,40 +1010,70 @@ ran on a less loaded machine than the others, so their times are not
 comparable; part of their speed is real: with margin 0, two-stage succeeds
 where the old margin forced the slower search, seed115 19 s against 236 s.)
 
-## Bigger benchmark: trees of 4-10 joints and gimbal chains of 4-8 (2026-12-23, partial)
+## Bigger benchmark: trees of 4-10 joints and gimbal chains of 4-8 (2026-12-23)
 `benchmarkCollisionAvoidance.py --joints 4 10 --first-seed 200 --trees 100`
 (9 workers) and `--chains --joints 4 8 --first-seed 300 --trees 40` (3
 workers), variants never, twoStage, always, adaptive, staged; output
 `save/overnight/2026-12-23/benchmarkTrees/` and `benchmarkChains/`
 (summary.md, lengths.png, times.png, timeVsJoints.png, trees/, runs/).
-Started 00:48; by 06:20, 67 of 100 trees (all of 4-6 joints, 13 of 7, 11
-of 8, 1 of 9) and 28 of 40 chains (all of 4-6, 4 of 7); still running,
-rerun the same command to resume, `--plot` to update.  Times are with
-20-21 processes on 22 threads.
+Started 00:48 on 2026-12-23, on the code of beb0d360 (before the clearance
+speed-ups).  The chains finished at 15:15.  The trees were stopped at
+17:50 with 97 of 100 done; the other three had run for 7-14 hours each
+(see "Unfinished trees").  Rerunning the same command resumes them;
+`--plot` regenerates the summary.  Times are with 20-21 processes on 22
+threads.
 
 | set | variant | valid | median length / length-only | median time (s) |
 |---|---|---|---|---|
-| trees (67) | never | 16 | 1.000 | 10.9 |
-| | twoStage | 45 | 1.000 | 69 |
-| | always | 65 | 1.061 | 284 |
-| | **adaptive** | **66** | 1.059 | 269 |
-| | staged | 66 | 1.017 | 93 |
-| chains (28) | never | 12 | 1.000 | 27.5 |
-| | twoStage | 26 | 1.000 | 339 |
-| | always | 27 | 1.003 | 625 |
-| | **adaptive** | **28** | 1.001 | 548 |
-| | staged | 28 | 1.000 | 339 |
+| trees (97) | never | 18 | 1.000 | 15.6 |
+| | twoStage | 60 | 1.000 | 154 |
+| | always | 95 | 1.082 | 581 |
+| | **adaptive** | **96** | 1.077 | 465 |
+| | staged | 96 | 1.027 | 198 |
+| chains (40) | never | 15 | 1.000 | 35.3 |
+| | twoStage | 36 | 1.000 | 458 |
+| | always | 39 | 1.005 | 795 |
+| | **adaptive** | **40** | 1.002 | 644 |
+| | staged | 40 | 1.000 | 458 |
 
-- Valid: converged, no KinematicTree collisions, node condition < 1e-4,
-  exact flat clearance > -6e-4 r (smallest seen -2.5e-4 r).
-- **adaptive against always:** the same length on 62 of 65 trees where all
-  three are valid (1 shorter, 2 longer) at 0.84x the time; on chains 16 of
-  27 the same, 5 shorter, 6 longer, 0.83x the time.  **staged** is shorter
-  than adaptive on 25 trees and 13 chains and never much longer (2 trees),
-  at 0.48x (trees) / 0.80x (chains) adaptive's time: total valid length
-  2078.5 against 2393.7 on those 65 trees (13% less).
-- **Time against joints** (timeVsJoints.png): medians for adaptive 38, 135,
-  290, 457, 866 s at 4-8 joints; length-only 2-25 s.  Roughly 2x per joint.
+- Valid means:
+  - converged;
+  - no KinematicTree collisions;
+  - node condition < 1e-4;
+  - exact flat clearance above -3.1e-4 r on trees and above -2.1e-4 r on
+    chains (the smallest values seen among valid results; r = 1).
+- **adaptive against always**, over the results where all three variants
+  are valid (95 trees, 39 chains):
+  - Trees: the same length on 88, shorter on 2, longer on 5.  It takes
+    0.80x the total time (median per tree 0.89x).
+  - Chains: the same length on 22, shorter on 10, longer on 7, at 0.77x
+    the total time.
+  - 'always' ends 1.3-2.4x longer than adaptive on seed257 (trees) and on
+    chain310, chain321 and chain337.
+- **staged** takes twoStage's result whenever that result is valid.
+  - Trees: shorter than adaptive on 36 and longer on 4 (seed229 1.12x,
+    seed299 1.63x, two others under 1%).  Total valid length is 5171
+    against adaptive's 5845 (12% less), at 0.82x the total time (median
+    0.56x).
+  - Chains: shorter than adaptive on 21 (all by a few %) and longer on 1.
+    The longer one, chain314, is 2.05x: twoStage's valid 616.6 against
+    adaptive's 300.7.  Because of that one chain, staged's total length is
+    5% above adaptive's.  So taking the twoStage result whenever it is
+    valid can lose badly when twoStage lands in a poor basin.
+- **Time against joints** (timeVsJoints.png), median seconds at 4, 5, ...
+  joints:
+  - adaptive: trees 38, 135, 290, 461, 1139, 1721, 1332 (4-10 joints);
+    chains 177, 613, 513, 687, 1164 (4-8 joints).
+  - length-only: trees 2-26 s; chains 6-55 s.
+  - The tree medians at 9-10 joints are biased low: the three unfinished
+    trees, the slowest, are missing (9 joints: 14 of 15 finished; 10
+    joints: 12 of 14).
+  - The slowest finished runs took 3-6 hours: seed251 'always' 5.8 h,
+    seed272 'always' 4.1 h, chain333 'always' 4.2 h, chain329 staged 3.8 h.
+- **Biggest length cost of avoiding collisions:** seed251 (10 joints)
+  ends at 13x its length-only length (733 against 56).  Its length-only
+  result has 168 collisions across the configurations.  seed291 ends at
+  7.6x.
 - **Failures**, each looked at in its record:
   - seed283 (always) and seed242 (every strategy): the start tree already
     overlaps deeply in the fourth configuration (-1.43 r and -1.73 r: tubes
@@ -1059,13 +1089,34 @@ rerun the same command to resume, `--plot` to update.  Times are with
   - chain323 (always): diverged (path length 1104 > 2x initial 505.6),
     returned its shortest feasible state, 453.0, collision-free but 2.7x
     adaptive's 165.4.
-- **Chains:** the length-only result already collides on 16 of 28; the
-  collision-avoiding results are within a few % of it except 'always',
-  which ends 1.3-2.7x longer on 5 chains.  On chains the first 30-190
-  states of every length-only descent miss the node conditions (see the
-  adaptive-schedule section).  The effect of the pinned leaf waypoint of a
-  gimbal chain (`toPathTree` pins leaf waypoints) on the length was not
-  measured: it would need a run with that waypoint left free.
+- **Unfinished trees** (seed202, seed215 and seed265, all 9-10 joints;
+  their partial records are in runs/, and their twoStage trees are in
+  trees/):
+  - seed215 'always': 12.5 h and 2222 outer steps when stopped.  From step
+    1348 on, the length went only from 80.88 to 80.87.  The projected
+    gradient stayed at 0.009-0.017 (tolerance 0.003), on the clearance
+    boundary.
+  - seed265 'always': 6.8 h and 825 steps, still shortening (280 to 264
+    over the last 100 steps).
+  - seed202: its twoStage run took 8.7 h; its 'always' run had just
+    started.
+  - Why seed215 did not stop: the runs use NewGD's default stopping,
+    `Patience(200, 1e-6)` and `ProjectedGradient(3e-3)`.  (rtol was
+    tightened from 1e-4 because 1e-4 stopped the 8-axis examples up to 6%
+    short.)  A creep of about 5e-4 in length per 200 steps still counts as
+    improvement, so Patience never fires; on the clearance boundary the
+    projected gradient stays above 3e-3.  rtol 1e-4 would have stopped
+    seed215 at about step 1300, roughly 5 h earlier.  At their rates, the
+    runs would have reached the 50,000-iteration cap after another 28-60 h.
+  - Open: a looser Patience, or a wall-clock or outer-step limit, for
+    collision-avoiding runs.
+- **Chains:** the length-only result collides on 25 of 40.  staged and
+  adaptive end within a few % of it on most chains (staged at most 1.03x
+  apart from chain314).  On chains the first 30-190 states of every
+  length-only descent miss the node conditions (see the adaptive-schedule
+  section).  The effect of the pinned leaf waypoint of a gimbal chain
+  (`toPathTree` pins leaf waypoints) on the length was not measured: it
+  would need a run with that waypoint left free.
 
 ## Local minima on seed5 and seed8 (`localMinimaStudy.py`, 2026-12-23; a study only)
 Do other starts reach PSO's basin (21.95 / 27.03)?  Starts: the tree's own
@@ -1305,7 +1356,12 @@ In the order planned:
    (`trueDistance=True`) but gained nothing on the benchmark.  If it is
    wanted later: use it only in shallow overlap, and rerun the benchmark.
 4. **Many more trees** (larger and more varied benchmarks) to understand
-   where gradient descent does well and badly.
+   where gradient descent does well and badly.  First round done
+   2026-12-23: 97 trees of 4-10 joints and 40 gimbal chains of 4-8
+   ("Bigger benchmark").  It left open: starts that already overlap,
+   staged's choice of a valid but poor twoStage result (chain314), and
+   collision-avoiding runs that creep for hours on the clearance boundary
+   without meeting the stopping rules.
 5. **PSO with gradient descent:** deferred (user, 2026-12-22) until (1)-(4).
    The user's current guess: run gradient descent to a local minimum, then
    PSO to try to escape to a lower one.
