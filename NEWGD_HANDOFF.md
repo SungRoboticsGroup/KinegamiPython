@@ -1198,25 +1198,56 @@ valid, against the default; total time, 10 workers:
 | | trees, time | steps | chains, time | steps |
 |---|---|---|---|---|
 | cutoff 1r | 0.79 | 1.00 | 0.80 | 1.00 |
-| cutoff 0.5r | 0.58 | 1.00 | 0.63 (4 chains) | 1.00 |
+| cutoff 0.5r | 0.58 | 1.00 | 1.69 (0.63 without chain304) | 1.00 |
 | riskyOnly | 0.68 | 1.00 | 0.67 | 1.04 |
 
-- All finished runs are valid, and as long as the default's to within 0.02%,
+- All runs are valid, and as long as the default's to within 0.02%,
   except chain304 (below).
-- **No pair was ever seen too late.**  Of 56,274 (configuration, pair)s that
-  came within the cutoff or the set (all variants), none already overlapped.
-  So reverting a step when a new pair collides would never have happened.
-- The cutoff of 0.5r is faster than the risky set because it also drops pairs
-  whose boxes meet while the tubes are more than 0.5r apart; the risky set
-  has the guarantee, the cutoff only the evidence above.
+- **No outer step met a pair too late.**  Of some 56,700 (configuration,
+  pair)s that came within the cutoff or the set (all variants), none already
+  overlapped after an outer step; 15 did inside the inner loop, all while
+  chain304 blew up (below).  So reverting a step when a new pair collides
+  would never have happened.
+- Neither can hide an overlap at an evaluated state: a pair beyond the cutoff
+  is that far apart, one outside the set has separate boxes.  They differ in
+  the warning they give: the cutoff reports a pair from 0.5r on, always; the
+  risky set from when the boxes meet, which can be anywhere from far apart to
+  touching.  The cutoff is also faster (it drops pairs whose boxes meet while
+  the tubes are apart) and needs no history.
 - chain304 is decided by round-off, not by the pairs: around state 533-547
   NewGD's inner loop repairs the node error (riskyOnly: goes on to a 5.5%
   shorter tree), stalls at ||e|| = 1.1e-4, just above `constraint_tol`
   (default, cutoff 1r: 200 steps count as infeasible, and an old state is
   returned), or takes a huge step (cutoff 0.5r: length 300 to 1171, with an
-  overlap of 0.32 r).  At the
+  overlap of 0.32 r; it ends 6.9% longer after 4.1x the time).  At the
   state before that step, cutoffs 0.5r, 1r and 2r give the same outer step,
   with no overlap after it.  See Known issues.
+
+## Faster 'adaptive': the options together (`adaptiveSpeedStudy.py`, 2026-12-24)
+FAST = `cutoff=0.5 * r` with `avoidStopping=(Patience(rtol=1e-6),
+ProjectedGradient(1e-2))`.
+
+45 cases that start valid (10 trees and 5 chains of the plan's suite, 20 trees
+and 10 chains more drawn at random from the 2026-12-23 benchmark), all runs
+valid, against the default 'adaptive'.  (seed251, a 46th: see below.)
+
+| | time, total | time, median | steps | longer > 1% | shorter > 1% |
+|---|---|---|---|---|---|
+| FAST, 30 trees | 0.53 | 0.60 | 0.75 | seed206 +1.6% | - |
+| FAST, 15 chains | 0.88 (0.37 without chain304) | 0.46 | 0.43 | chain304 +6.9% | - |
+
+- FAST's median change in length is +0.005% (trees) and +0.011% (chains).
+  chain304 is the inner-loop blow-up (Known issues): 3.8x the time.
+- With the risky set instead of the cutoff (plan's suite): 0.54 on trees, 0.33
+  on chains; with both, 0.50 and 0.29.  Little more than FAST, for more code.
+- Stalled runs stay stalled: seed251 returns the same 736.66 with FAST as
+  in the benchmark.
+- 5 trees that start colliding (apart from the above): all valid, every start
+  repaired before the first recorded state; FAST 0.59x the time, 0.71x the
+  steps, at most +0.49% (seed283).
+- **Reverting a step when a new pair collides** (the user's idea) was not
+  implemented: in none of the runs, valid or colliding starts, did an outer
+  step bring in a pair that already overlapped.
 
 ## Could pairs be checked lazily? (`lazyPairStudy.py`, 2026-12-24; a measurement only)
 Replays recorded states of 14 tree and 10 chain 'adaptive' runs (their
@@ -1516,6 +1547,11 @@ In the order planned:
    turned out to be stretches of states missing the node conditions, which
    it skips (see the adaptive-schedule section): checking those too would
    have caught the one pass-through found (seed283).
+
+8. **Defaults to decide** (2026-12-24): `cutoff` 0.5r (same results at 0.58x the
+   time on trees) and a gradient tolerance of 1e-2 for the collision-avoiding
+   runs ("Faster 'adaptive'").  And NewGD's inner loop ("Known issues"), which
+   now costs more than either in the runs it hits.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

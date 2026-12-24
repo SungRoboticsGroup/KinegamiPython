@@ -1,7 +1,7 @@
 """Ways to make collisionCheck='adaptive' faster, on a fixed set of trees and chains.
 
     OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python adaptiveSpeedStudy.py \\
-        [--variants base tol ...] [--suite valid|colliding] [--cases seed206 ...] [--workers 10] [--out DIR]
+        [--variants base tol ...] [--suite valid|wider|colliding] [--cases seed206 ...] [--workers 10] [--out DIR]
     ... adaptiveSpeedStudy.py --plot [--suite ...] [--out DIR]
 
 Variants (all optimizeTreeLength(collisionCheck='adaptive'), VARIANTS below):
@@ -13,8 +13,9 @@ Variants (all optimizeTreeLength(collisionCheck='adaptive'), VARIANTS below):
   *Tol        that variant with tol's stopping rules
   pin:X       pinStudy.optimizePinned, its last stage with X's options
 Trees and configurations are the 2026-12-23 benchmark's (current + 3 random).
-The suites are never pooled: 'valid' (starts without collisions; conclusions
-rest on it) and 'colliding'.
+The suites: 'valid' (starts without collisions; conclusions rest on it),
+'wider' (31 more valid starts) and 'colliding', which is never pooled with
+the others.
 
 Cases and variants run in one shuffled order, one process per run, so that all
 see the same load.  Each result is checked on the rebuilt tree
@@ -41,7 +42,11 @@ LIMIT = 3600
 SUITES = dict(
     valid=[(259, 4), (253, 5), (226, 6), (206, 7), (227, 7), (214, 8), (284, 8), (201, 9), (278, 9), (209, 10),
            (335, 4), (336, 5), (322, 6), (328, 7), (304, 8)],
-    colliding=[(204, 5), (283, 7), (249, 8), (257, 9), (292, 9)])
+    colliding=[(204, 5), (283, 7), (249, 8), (257, 9), (292, 9)],
+    # more of the benchmark's valid starts, drawn at random: 3 trees and 2 chains per joint count
+    wider=[(252, 4), (294, 4), (203, 4), (239, 5), (281, 5), (274, 5), (254, 6), (240, 6), (261, 6), (234, 7), (255, 7),
+           (220, 7), (256, 8), (207, 8), (228, 8), (222, 9), (208, 9), (250, 9), (251, 10), (244, 10), (258, 10),
+           (300, 4), (325, 4), (301, 5), (326, 5), (312, 6), (317, 6), (323, 7), (303, 7), (319, 8), (324, 8)])
 FIRST_CHAIN = 300                   # seeds from here on are the chain benchmark's
 
 
@@ -228,7 +233,7 @@ def report(args):
     R = {(r['label'], r['variant']): r for r in load(args.out) if r['suite'] == args.suite and 'error' not in r}
     labels = [l for l in (labelOf(*c) for c in SUITES[args.suite]) if (l, args.baseline) in R]
     names = [v for v in args.variants if any((l, v) in R for l in labels)]
-    print(f'# {args.suite} starts; ratios to {args.baseline}')
+    print(f'# {args.suite} suite; ratios to {args.baseline}')
     for kind in ('seed', 'chain'):
         group = [l for l in labels if l.startswith(kind)]
         if not group:
@@ -279,7 +284,7 @@ def report(args):
     axes[2].axhline(0, color='0.6', ls=':')
     axes[0].legend(fontsize=8, ncol=4)
     axes[2].set_xticks(range(len(labels)), labels, rotation=60, fontsize=8, ha='right')
-    axes[0].set_title(f"'adaptive' variants, {args.suite} starts (x: invalid or not converged)")
+    axes[0].set_title(f"'adaptive' variants, {args.suite} suite (x: invalid or not converged)")
     fig.tight_layout()
     path = os.path.join(args.out, f'speed_{args.suite}.png')
     fig.savefig(path, dpi=130)

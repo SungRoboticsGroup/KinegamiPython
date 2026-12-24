@@ -514,11 +514,14 @@ def smallestFlatClearances(tree, configurations):
     sampled = clearance.evaluate().clearance
     out = np.full(len(configurations), np.inf)
     for c, configuration in enumerate(configurations):
-        near = np.nonzero(np.isfinite(sampled[c]) & (sampled[c] <= sampled[c].min() + 2e-3 * tree.r))[0]
+        moved = copy.deepcopy(tree)
+        moved.setConfiguration(list(configuration))
+        candidates = checkedPairs(moved, pairs)
+        # (KinematicTree leaves out a pair whose window leaves only a sliver of
+        # a link, which TreeClearance measures)
+        d = np.where([k is None for k in candidates], np.inf, sampled[c])
+        near = np.nonzero(np.isfinite(d) & (d <= d.min() + 2e-3 * tree.r))[0]
         if len(near):
-            moved = copy.deepcopy(tree)
-            moved.setConfiguration(list(configuration))
-            candidates = checkedPairs(moved, pairs)
             out[c] = min(exactFlatMeasure(*candidates[p][2:5]) for p in near)
     return out
 
@@ -582,11 +585,14 @@ def smallestTrueClearances(tree, configurations):
     sampled = clearance.evaluate().clearance
     out = np.full(len(configurations), np.inf)
     for c, configuration in enumerate(configurations):
-        near = np.nonzero(np.isfinite(sampled[c]) & (sampled[c] <= sampled[c].min() + 2e-3 * tree.r))[0]
+        moved = copy.deepcopy(tree)
+        moved.setConfiguration(list(configuration))
+        candidates = checkedPairs(moved, pairs)
+        # (KinematicTree leaves out a pair whose window leaves only a sliver of
+        # a link, which TreeClearance measures)
+        d = np.where([k is None for k in candidates], np.inf, sampled[c])
+        near = np.nonzero(np.isfinite(d) & (d <= d.min() + 2e-3 * tree.r))[0]
         if len(near):
-            moved = copy.deepcopy(tree)
-            moved.setConfiguration(list(configuration))
-            candidates = checkedPairs(moved, pairs)
             out[c] = min(trueMeasure(*candidates[p][2:5])[1] for p in near)
     return out
 
