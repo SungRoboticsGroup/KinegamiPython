@@ -8,7 +8,7 @@ Variants (all optimizeTreeLength(collisionCheck='adaptive'), VARIANTS below):
   base        as it is (projected gradient 3e-3; every pair within 2r)
   tol         avoidStopping with projected gradient 1e-2
   cut1, cut05 cutoff 1r and 0.5r (pairs beyond it are not reported)
-  risky       riskyOnly: only pairs whose bounding boxes meet are measured
+  risky       riskyOnly: only pairs whose bounding boxes meet are measured (cutoff 2r)
   riskyCut05  risky, and of those only the pairs within 0.5r reported
   *Tol        that variant with tol's stopping rules
   pin:X       pinStudy.optimizePinned, its last stage with X's options
@@ -53,7 +53,9 @@ FIRST_CHAIN = 300                   # seeds from here on are the chain benchmark
 def variants():
     from dubins_gd.stopping import Patience, ProjectedGradient
     tol = dict(avoidStopping=(Patience(rtol=1e-6), ProjectedGradient(1e-2)))
-    pairs = dict(base={}, cut1=dict(cutoff=1.0), cut05=dict(cutoff=0.5), risky=dict(riskyOnly=True),    # r = 1
+    # r = 1; 2r was the default cutoff when the study ran
+    pairs = dict(base=dict(cutoff=2.0), cut1=dict(cutoff=1.0), cut05=dict(cutoff=0.5),
+                 risky=dict(riskyOnly=True, cutoff=2.0),
                  riskyCut05=dict(riskyOnly=True, cutoff=0.5))
     return {**pairs, **{'tol' if k == 'base' else k + 'Tol': {**v, **tol} for k, v in pairs.items()}}
 

@@ -23,7 +23,7 @@ import numpy as np
 ROOT = tempfile.mkdtemp(prefix='kinegami_runs_')
 os.environ['KINEGAMI_RUN_DIR'] = ROOT
 
-from dubinsGradientDescent import optimizeTreeLength
+from dubinsGradientDescent import DEFAULT_CUTOFF_RADII, optimizeTreeLength
 from dubins_gd import recording
 from runRecord import DEFAULT_CHECKPOINT_EVERY, loadRun, resumeRun
 from test_dubinsGradientDescent import randomTree
@@ -58,7 +58,7 @@ def testRecordContents():
     assert np.array_equal(stage.q(len(stage) - 1), r.q_final)
     margin = stage.clearanceOptions['margin']
     for k in (0, len(stage) // 2, len(stage) - 1):
-        evaluation = stage.evaluate(k, cutoff=margin + 2 * tree.r)
+        evaluation = stage.evaluate(k, cutoff=margin + stage.clearanceOptions['cutoff'])
         finite = evaluation.clearance[np.isfinite(evaluation.clearance)]
         g = finite.min() - margin if finite.size else np.nan
         assert g == stage.histories['inequality_min_history'][k], (k, g, stage.histories['inequality_min_history'][k])
@@ -243,6 +243,46 @@ def testLegacyRecord():
     raise AssertionError("resumeRun accepted an old record")
 
 
+def testDefaultCutoff():
+    """A record states the default cutoff its runs used.  In records made when
+    it was 2r (before 2026-12-24) it is None: they load with 2r, and resumeRun
+    refuses them with that value."""
+    import pickle
+    tree, configurations, result, run = recorded()
+    view = loadRun(run.record)
+    expected = DEFAULT_CUTOFF_RADII * tree.r
+    assert view.arguments['cutoff'] == expected == view.stages['twoStage'].clearanceOptions['cutoff']
+
+    def rows(stage, cutoff):
+        """Pairs the stage's inequality reports over some states; the same as evaluate's within cutoff."""
+        inequality, clearance = stage.inequality()
+        count = 0
+        for k in range(0, len(stage), max(1, len(stage) // 10)):
+            model = stage.model()
+            model.set_q(stage.q(k))
+            g = inequality(model)[0]
+            d = clearance.evaluate(stage.q(k), cutoff=cutoff).clearance
+            assert np.array_equal(g, d[np.isfinite(d)]), k
+            count += len(g)
+        return count
+    old = run.record + '_cutoffNone'
+    shutil.copytree(run.record, old)
+    with open(os.path.join(old, 'call.pkl'), 'rb') as f:
+        call = pickle.load(f)
+    with open(os.path.join(old, 'call.pkl'), 'wb') as f:
+        pickle.dump({**call, 'cutoff': None}, f)
+    stage = loadRun(old).stages['twoStage']
+    stage.clearanceOptions = {**stage.clearanceOptions, 'cutoff': None}
+    now, before = rows(view.stages['twoStage'], expected), rows(stage, 2 * tree.r)
+    assert 0 < now < before, (now, before)
+    try:
+        resumeRun(old)
+    except ValueError as e:
+        assert f"cutoff={2 * tree.r}" in str(e), e
+        return f"{now} pairs reported (default), {before} (old record, 2r); resume refused"
+    raise AssertionError("resumeRun accepted a record of the old default cutoff")
+
+
 def testPruneRuns():
     """pruneRuns.py on a temporary directory of fake records: a dry run
     removes nothing; --older-than and --max-total choose the oldest records,
@@ -289,7 +329,8 @@ def testPruneRuns():
 
 if __name__ == '__main__':
     tests = [testRecordContents, testRerunLoads, testKilledRunResumes, testOtherCallRefused, testNoRecord,
-             testGivenStart, testKilledSearchResumes, testKilledRiskySetResumes, testLegacyRecord, testPruneRuns]
+             testGivenStart, testKilledSearchResumes, testKilledRiskySetResumes, testLegacyRecord, testDefaultCutoff,
+             testPruneRuns]
     failed = 0
     for test in tests:
         start = time.time()

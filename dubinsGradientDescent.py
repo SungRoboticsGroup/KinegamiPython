@@ -299,7 +299,8 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
     dubins_gd.optimize_tree: g = clearance - margin >= 0 for every pair
     KinematicTree checks, in every configuration (default: the current one).
 
-    Only pairs within `cutoff` (default 2r) of the margin are reported, so
+    Every pair within `cutoff` (default DEFAULT_CUTOFF_RADII * r, 0.5r) of
+    the margin is reported; most farther ones are skipped (none overlaps), so
     the number of rows changes as the tree moves.  With
     ignoreInitialOverlaps, pairs that overlap (clearance < 0) in the initial
     tree are left out in that configuration, as the PSO optimizer tolerates
@@ -316,7 +317,7 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
     optimize_tree, and the TreeClearance it evaluates."""
     from tubeClearance import RiskySet, buildTreeClearance  # (tubeClearance imports this module)
     clearance, model, _ = buildTreeClearance(tree, configurations, spacing, rootOnAxis, flatEnds, trueDistance)
-    cutoff = 2 * tree.r if cutoff is None else cutoff
+    cutoff = DEFAULT_CUTOFF_RADII * tree.r if cutoff is None else cutoff
     initial = clearance.evaluate()
     ignore = (initial.clearance < 0) if ignoreInitialOverlaps else np.zeros_like(initial.clearance, dtype=bool)
     risky = RiskySet(tree.r, initial.clearance.shape) if riskyOnly else None
@@ -705,6 +706,7 @@ def _budgetWarnings(budget: dict, spacing: float, r: float, actual: bool = False
 
 
 DEFAULT_MARGIN_RADII = 0.0        # optimizeTreeLength's default clearance margin, in units of r
+DEFAULT_CUTOFF_RADII = 0.5        # collision-avoiding runs measure pairs within this of the margin, in units of r (2 before 2026-12-24)
 DEFAULT_FEASIBLE_WITHIN = 20      # outer steps a collision-avoiding run may take to become feasible
 DEFAULT_MAX_VIOLATION_RADII = 0.01   # optimizeTreeLength's default max_inequality_violation, in units of r
 
@@ -795,6 +797,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     - margin defaults to DEFAULT_MARGIN_RADII * r (0), so exact contacts (a
       link's U-turn alongside its parent joint, clearance 0) are feasible
       (any margin <= inequality_tol is);
+    - cutoff defaults to DEFAULT_CUTOFF_RADII * r (0.5r): pairs farther than
+      that from the margin, which cannot overlap, may be skipped;
     - spacing defaults to defaultSpacing: the sample spacing for which the
       clearance error budget (clearanceErrorBudget: chord and near-parallel
       sampling errors, the overlap the optimizer accepts, the rebuild) fits
@@ -871,6 +875,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
         verifyFinal = avoid
     if configurations is None:
         configurations = [[joint.state for joint in tree.Joints]]
+    if avoid and cutoff is None:                    # (resolved here so that the record states it)
+        cutoff = DEFAULT_CUTOFF_RADII * tree.r
     recorder = None
     # options added since records exist: in the record only if set, so that
     # earlier records still match their call

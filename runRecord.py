@@ -347,8 +347,10 @@ class StageView:
             return None
         if self._inequality is None:
             from dubinsGradientDescent import clearanceInequality
-            self._inequality = clearanceInequality(self.startTree, **self.clearanceOptions,
-                                                   rootOnAxis=self.rootOnAxis)
+            options = dict(self.clearanceOptions)
+            if options.get('cutoff') is None:        # recorded before 2026-12-24, when the default was 2r
+                options['cutoff'] = 2 * self.startTree.r
+            self._inequality = clearanceInequality(self.startTree, **options, rootOnAxis=self.rootOnAxis)
         return self._inequality
 
     def clearance(self):
@@ -400,6 +402,9 @@ def resumeRun(directory: str, **overrides):
         raise ValueError(f"{directory} records a call made before collisionCheck replaced avoidCollisions, "
                          f"start and search (2026-12-23), which cannot be resumed; rerun it with "
                          f"collisionCheck={legacyCollisionCheck(arguments)!r} in a new record directory")
+    if arguments['cutoff'] is None and arguments['collisionCheck'] != 'never':
+        raise ValueError(f"{directory} records a call made when the default cutoff was 2r (before 2026-12-24), "
+                         f"which cannot be resumed; rerun it with cutoff={2 * arguments['tree'].r} in a new record directory")
     arguments = {**arguments, **overrides}
     optimizeKwargs = arguments.pop('optimizeKwargs')
     tree = arguments.pop('tree')

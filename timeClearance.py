@@ -6,7 +6,7 @@ is checked, so they cover a whole descent), evenly spaced: 40 each of
 profileCollisionAvoidance.py's seed1_5joints, seed5_6joints and
 chain302_6joints (timed), and 12 each of the 2026-12-23 benchmark's largest
 (seed209_10joints, seed201_9joints, chain309_8joints: checked only), evaluated
-as the optimizer does (cutoff margin + 2r, flat ends).
+as the optimizer does (cutoff margin + the recorded one, 2r in runs before 2026-12-24; flat ends).
 
     python timeClearance.py --reference [REV]    # REV's (default: this checkout's) outputs -> reference.npz
     python timeClearance.py --compare REV        # time REV's clearance against this checkout's,
@@ -54,7 +54,7 @@ def states(label):
     stage = loadRun(folder).stages['always']
     _, clearance = stage.inequality()
     options = stage.clearanceOptions
-    cutoff = options.get('margin', 0.0) + (options.get('cutoff') or 2 * stage.startTree.r)
+    cutoff = options.get('margin', 0.0) + (options.get('cutoff') or 2 * stage.startTree.r)    # None: an old record, 2r
     ks = np.unique(np.linspace(0, len(stage) - 1, count).round().astype(int))
     return clearance, cutoff, [stage.q(k) for k in ks]
 

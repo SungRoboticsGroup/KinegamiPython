@@ -235,7 +235,8 @@ stages of two-stage included), which matters only for the quick runs.
 
 NewGD now takes inequality constraints g(q) >= 0 (its README: "Inequality
 constraints"); `clearanceInequality` passes it the clearances of every
-pair, in every configuration, within `cutoff` (default 2r) of
+pair, in every configuration, within `cutoff` (default 0.5r; 2r before
+2026-12-24) of
 `margin`.  `demoCollisionAvoidance.py` runs length-only and collision-
 avoiding optimization on a test tree and checks the results (node
 conditions on the returned tree, exact clearances, `detectCollisions` in
@@ -1180,8 +1181,10 @@ runs' own rules stop every replay where its run stopped).  'adaptive':
 
 ## Fewer pairs evaluated: smaller cutoff or a risky set (`adaptiveSpeedStudy.py`, 2026-12-24)
 Two ways to measure fewer (configuration, pair)s in the collision-avoiding
-runs, both options that are off by default:
-- `cutoff` (existing, default 2r): pairs farther apart are not reported.
+runs.  Since this study the default `cutoff` is 0.5r
+(`DEFAULT_CUTOFF_RADII`); "the default" and base below had 2r, and `riskyOnly`
+is off by default:
+- `cutoff`: pairs farther apart are skipped.
 - `riskyOnly=True` (new; `tubeClearance.RiskySet`, the user's idea): only
   pairs whose bounding boxes have come near enough for the tubes to overlap
   are measured.  A pair enters when the boxes of its center lines are at most
@@ -1450,19 +1453,30 @@ center-line search.
 ## Known issues
 Gradient-descent integration only; Kinegami's own known issues are in
 `KNOWN_ISSUES.md`.
-- **NewGD's inner loop can stall or blow up** (2026-12-24).  The Gauss-Newton
-  repair of the node conditions sometimes stops just above `constraint_tol`
-  (||e|| from 1.1e-4 to 4e-2) and stays there; every state then counts as
-  infeasible and after 200 Patience returns the last feasible one, as
-  'converged'.  All 9 chain runs of the 2026-12-23 benchmark that ended with
-  100+ infeasible states are this (no overlap in any; chain310 'always'
-  returned 95.9 while its infeasible states went down to 52.2); the two of
-  seed251 also overlap by about 0.01 r.  On chain304 the same place gives a
-  repair, a stall or a huge step (300 to 1171), depending on round-off.
-  Likely cause, not proven: `J_F` is exactly rank-deficient there (links with
-  both turn angles 0), though it is so at states where the repair works too.
-  Candidate fix, not tried: refuse an inner step that raises the error,
-  truncate small singular values.
+- **NewGD's inner loop can stall or blow up** (found and explained
+  2026-12-24; not fixed).  The Gauss-Newton repair of the node conditions
+  sometimes stops above `constraint_tol` (||e|| from 1.1e-4 to 4e-2) and stays
+  there; every state then counts as infeasible, and after 200 Patience returns
+  the last feasible one, as 'converged'.  So ended 9 chain runs of the
+  2026-12-23 benchmark ('adaptive' chain301, 304, 326; 'always' chain301, 310,
+  321, 327, 328, 337), and 'always' chain333 recovered from it (chain310 returned 95.9 while its infeasible states
+  went down to 52.2).  seed251's two also overlap by about 0.01 r and were not
+  examined.
+  - *Stall:* `_bounded_gn_step` freezes a joint whose step would cross a bound
+    where it *is*, not at the bound.  On chain304 the error is one arc angle of
+    1.1e-4 that should go to 0; the step takes it to -1.6e-11, so it is frozen
+    at 1.1e-4, and the other joints cannot make up for it.  Every iteration
+    repeats this.
+  - *Huge steps:* freezing leaves J J^T numerically singular, and `_sym_solve`
+    falls back to lstsq only if Cholesky fails, which round-off decides.  When
+    it succeeds the step can be 1e4 or more.  This probably is chain304's blow-up
+    (300 to 1171 at cutoff 0.5r), which did not reproduce in a replay.
+  - *Tried outside NewGD,* on every 10th infeasible state of these 10 runs (198),
+    10 iterations: as it is, 4 become feasible; crossing joints moved to
+    their bound and the rest re-solved for what is left, 178 (the others mostly
+    take huge steps); that and a solve that drops singular values below 1e-6 of
+    the largest, 198, mostly in 1-2 iterations.  Dropping them alone: 23.
+    Not known: what a whole run does with it.
 - **Local minima.**  Gradient descent stops in the local minimum its start
   leads to: seed5 40.1 and seed8 64.1, where PSO reaches 21.95 and 27.03.
   Two-stage and direct runs, and two-stage from the rebuilt tree or from
@@ -1560,10 +1574,9 @@ In the order planned:
    it skips (see the adaptive-schedule section): checking those too would
    have caught the one pass-through found (seed283).
 
-8. **Defaults to decide** (2026-12-24): `cutoff` 0.5r (same results at 0.58x the
-   time on trees) and a gradient tolerance of 1e-2 for the collision-avoiding
-   runs ("Faster 'adaptive'").  And NewGD's inner loop ("Known issues"), which
-   now costs more than either in the runs it hits.
+8. **Decisions** (2026-12-24): the gradient tolerance of the collision-avoiding
+   runs (3e-3 now; 5e-3 or 1e-2, "A looser gradient tolerance"), and fixing
+   NewGD's inner loop ("Known issues").  (Done: `cutoff` 0.5r by default.)
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python
