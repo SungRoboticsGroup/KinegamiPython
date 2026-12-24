@@ -1147,6 +1147,37 @@ valid).  In the older 25-tree benchmark only seed122 starts colliding.
   (`toPathTree` pins leaf waypoints) on the length was not measured: it
   would need a run with that waypoint left free.
 
+## A looser gradient tolerance (`toleranceStudy.py`, 2026-12-24)
+`optimizeTreeLength(avoidStopping=...)` (default None: unchanged) sets the
+stopping rules of the collision-avoiding runs alone; `FeasibleWithin(20)` is
+added if missing.  Passing `stopping` instead also changes the length-only run
+and drops that rule.
+
+Replay of looser rules on the 2026-12-23 benchmark's recorded runs (exact: the
+runs' own rules stop every replay where its run stopped).  'adaptive':
+
+| rule (now: gradient 3e-3, patience 1e-6) | steps, 72 trees | longer > 1% (max) | steps, 40 chains | max |
+|---|---|---|---|---|
+| gradient 5e-3 | 0.82 | 1 (2.6%) | 0.64 | 0.2% |
+| gradient 1e-2 | 0.70 | 2 (2.6%) | 0.44 | 0.2% |
+| gradient 2e-2 | 0.61 | 3 (14.8%) | 0.29 | 0.9% |
+| gradient 3e-2 | 0.59 | 3 (14.8%) | 0.24 | 1.1% |
+| patience 1e-4 | 0.77 | 1 (1.6%) | 0.61 | 0.1% |
+
+(Trees: valid starts.  The 24 colliding starts: 0.69 at 1e-2, max 0.5%.)
+
+- The large losses are saddles: the gradient falls to 3.2e-3 (seed218) or
+  5.5e-3 (seed206), stays there for hundreds of steps, and a further descent
+  follows.  3e-3 only just gets past seed218's.
+- Timed runs (`adaptiveSpeedStudy.py`) at 1e-2 on 10 trees and 5 chains with valid starts (all valid):
+  0.69x the steps and 0.78x the time on the trees, 0.27x and 0.61x on the
+  chains.  Longer by more than 1%: seed206 (1.63%, a saddle); between 0.1%
+  and 1%: seed284 (0.59%), chain335 (0.20%).
+- Runs that 'converged' without a minimum: some end with 200 infeasible
+  states, after which Patience returns the last feasible one ('adaptive':
+  seed251, chain301, chain326, chain304; 'always': seed251 and 6 chains).
+  Their results are valid, but shorter ones were in reach.
+
 ## Could pairs be checked lazily? (`lazyPairStudy.py`, 2026-12-24; a measurement only)
 Replays recorded states of 14 tree and 10 chain 'adaptive' runs (their
 collision-avoiding stage).  Lazy: a (configuration, pair) is measured only

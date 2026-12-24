@@ -713,7 +713,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                        cutoff: Optional[float] = None, spacing: Optional[float] = None,
                        ignoreInitialOverlaps: bool = False, verifyFinal: Optional[bool] = None,
                        flatEnds: bool = True, trueDistance: bool = False, record=True, checkpointEvery: Optional[int] = None,
-                       **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
+                       avoidStopping: Optional[tuple] = None, **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
     every joint on its axis of motion and, unless collisionCheck='never',
@@ -772,7 +772,11 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     - stopping defaults to DEFAULT_STOPPING plus
       FeasibleWithin(DEFAULT_FEASIBLE_WITHIN): a start that cannot be made
       collision-free (tubes passing through each other) is given up after 20
-      outer steps instead of Patience's 200 (run.result.converged is False);
+      outer steps instead of Patience's 200 (run.result.converged is False).
+      Passing stopping replaces the rules of every run, the length-only one
+      included; avoidStopping (default None: as above) those of the
+      collision-avoiding runs alone, FeasibleWithin(DEFAULT_FEASIBLE_WITHIN)
+      being added if it has no FeasibleWithin;
     - max_inequality_violation defaults to DEFAULT_MAX_VIOLATION_RADII r
       (0.01 r): an outer step that leaves two tubes overlapping by more is
       halved (up to 8 times).  This keeps a step from carrying one tube
@@ -828,13 +832,16 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     if configurations is None:
         configurations = [[joint.state for joint in tree.Joints]]
     recorder = None
+    # options added since records exist: in the record only if set, so that
+    # earlier records still match their call
+    added = {} if avoidStopping is None else dict(avoidStopping=tuple(avoidStopping))
     if record:
         from runRecord import Recorder, newRecordDirectory
         recorder = Recorder(newRecordDirectory() if record is True else record, checkpointEvery)
         recorder.saveCall(dict(tree=tree, rootOnAxis=rootOnAxis, collisionCheck=collisionCheck,
                                configurations=configurations, margin=margin, cutoff=cutoff, spacing=spacing,
                                ignoreInitialOverlaps=ignoreInitialOverlaps, verifyFinal=verifyFinal,
-                               flatEnds=flatEnds, trueDistance=trueDistance,
+                               flatEnds=flatEnds, trueDistance=trueDistance, **added,
                                optimizeKwargs=dict(optimizeKwargs)))
 
     # A q_initial passed through optimizeKwargs is in the layout of `tree`'s own
@@ -878,7 +885,11 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
         constrained = dict(optimizeKwargs)
         constrained['inequality'] = inequality
         constrained.setdefault('max_inequality_violation', DEFAULT_MAX_VIOLATION_RADII * tree.r)
-        constrained.setdefault('stopping', DEFAULT_STOPPING + (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),))
+        giveUp = (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),)
+        constrained.setdefault('stopping', DEFAULT_STOPPING + giveUp)
+        if avoidStopping is not None:
+            constrained['stopping'] = tuple(avoidStopping) + (
+                () if any(isinstance(rule, FeasibleWithin) for rule in avoidStopping) else giveUp)
         attempts = []                               # (strategy, message, link length) of each run
         run = None
         if collisionCheck != 'always':

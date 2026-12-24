@@ -24,6 +24,8 @@ import numpy as np
 from dubinsGradientDescent import (DEFAULT_FEASIBLE_WITHIN, DEFAULT_MARGIN_RADII, clearanceInequality,
                                    optimizeTreeLength, searchCollisionFree, stopAtFirstCollision, toPathTree)
 from dubins_gd import DEFAULT_STOPPING, optimize_tree
+from dubins_gd.stopping import Patience, ProjectedGradient
+import runRecord
 from test_dubinsGradientDescent import randomTree
 from test_tubeClearance import randomConfigurations, smallestFlatClearances
 
@@ -244,6 +246,28 @@ def testAutoFallback():
             f"{run.tree_after.edge_length():.3f}; smallest exact clearance {smallest:.1e}")
 
 
+def testAvoidStopping():
+    """avoidStopping changes the collision-avoiding run's rules alone: the
+    length-only run is the same, the collision-avoiding one a prefix of the
+    default's, and FeasibleWithin is kept."""
+    tree = randomTree(11, 4, 0.0)
+    configurations = randomConfigurations(tree, 1, seed=7)
+    _, run = optimizeTreeLength(tree, configurations=configurations)
+    result, loose = optimizeTreeLength(tree, configurations=configurations,
+                                       avoidStopping=(Patience(rtol=1e-6), ProjectedGradient(1e-2)))
+    checkValid("looser tolerance", result, loose, configurations)
+    assert np.array_equal(run.search.lengthRun.result.q_final, loose.search.lengthRun.result.q_final)
+    n = len(loose.result.alpha_history) + 1             # recorded states before the final pass
+    assert n < len(run.result.alpha_history) + 1
+    assert np.array_equal(loose.result.q_history[:n], run.result.q_history[:n])
+    assert loose.result.grad_norm_history[n - 1] <= 1e-2 < min(loose.result.grad_norm_history[:n - 1])
+    stage = runRecord.loadRun(loose.record).stages[loose.strategy]
+    assert [r['rule'] for r in stage.info['kwargs']['stopping']] == ['Patience', 'ProjectedGradient', 'FeasibleWithin']
+    again, rerun = runRecord.resumeRun(loose.record)
+    assert np.array_equal(rerun.result.q_final, loose.result.q_final)
+    return f"{n} steps instead of {len(run.result.alpha_history) + 1}"
+
+
 def testUnrepairableStartGivesUp():
     """From a length-only result with tubes through each other (clearance
     -1.5 r), no state becomes feasible: the run gives up (after
@@ -273,10 +297,9 @@ def testUnrepairableStartGivesUp():
 
 
 if __name__ == '__main__':
-    import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
     tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testStopAtCollision, testAdaptive,
-             testCheckEveryN, testCollisionCheckValues, testAutoTwoStage, testUnrepairableStartGivesUp]
+             testCheckEveryN, testCollisionCheckValues, testAutoTwoStage, testAvoidStopping, testUnrepairableStartGivesUp]
     if '--slow' in sys.argv:
         tests.append(testAutoFallback)
     failed = 0
