@@ -10,7 +10,7 @@ Open problems: "Known issues" and "Next steps" at the end.
 ## Where the source is
 - Repository: https://github.com/SungRoboticsGroup/DubinsPathOptimization
 - **Here it is the git submodule `external/DubinsPathOptimization`**
-  (pinned at `a710396`, not pushed yet, the NewGD branch `inequality-constraints`:
+  (pinned at `9575dbd`, not pushed yet, the NewGD branch `inequality-constraints`:
   inequality constraints, giving up on unreachable feasible sets, starting
   from a recorded state, recording and resuming, the `Custom` stopping
   rule, `keep_feasible`; pushed up to `f1cfe17`, not
@@ -1209,6 +1209,30 @@ configurations given and `detectCollisions`' own tolerance, not for
 configurations in between or the states a step passes over.  Records made
 before have no `keepValid` and rerun without it.
 
+Whole runs with and without it and the inner-loop fix (`keepValidStudy.py`,
+`adaptiveSpeedStudy.py --variants free kept`), all from valid starts:
+
+| | neither | revert rule | inner-loop fix | both |
+|---|---|---|---|---|
+| 14 of the plan's 15 cases: states outside the feasible set | 18 | 0 | 3 | 0 |
+| ... length, against neither | - | at most +0.02% | at most +0.02% | at most +0.02% |
+| chain304 | 1170 after 1 h, still running | 264.78 | 264.79 | 264.79 |
+| 'always', chain310 | 95.93 | -45.7% | -45.7% | -45.7% |
+| 'always', chain337 | 143.17 | -39.9% | -39.8% | -39.8% |
+| 'always', chain321 | 93.68 | -26.1% | -26.1% | -26.1% |
+| 'always', chain301 | 95.06 | -5.7% | -5.7% | -5.7% |
+| 'always', chain328 | invalid (node error 7e-3) | valid | valid | valid |
+
+- Either change alone rescues the stalled runs: halving finds a step that needs
+  no impossible repair.  Both are kept: the rule is the guarantee, the fix
+  removes the cause (and with it every result meets final_tol 1e-5; with the
+  rule alone 4 chains (7 runs) ended between 1.3e-5 and 9e-5).
+- No case fell back to an earlier state at the end.
+- Cost: none measurable.  Five cases run at once in all four combinations took
+  the same CPU time within 3%.  Rescued runs take more steps because they go
+  on; chain337 and chain326 ('adaptive') take 2952 instead of 234 and 6510
+  instead of 2705 for 0.002% and 0.04%.
+
 ## Fewer pairs evaluated: smaller cutoff or a risky set (`adaptiveSpeedStudy.py`, 2026-12-24)
 Two ways to measure fewer (configuration, pair)s in the collision-avoiding
 runs.  Since this study the default `cutoff` is 0.5r
@@ -1483,30 +1507,23 @@ center-line search.
 ## Known issues
 Gradient-descent integration only; Kinegami's own known issues are in
 `KNOWN_ISSUES.md`.
-- **NewGD's inner loop can stall or blow up** (found and explained
-  2026-12-24; not fixed).  The Gauss-Newton repair of the node conditions
-  sometimes stops above `constraint_tol` (||e|| from 1.1e-4 to 4e-2) and stays
-  there; every state then counts as infeasible, and after 200 Patience returns
-  the last feasible one, as 'converged'.  So ended 9 chain runs of the
-  2026-12-23 benchmark ('adaptive' chain301, 304, 326; 'always' chain301, 310,
-  321, 327, 328, 337), and 'always' chain333 recovered from it (chain310 returned 95.9 while its infeasible states
-  went down to 52.2).  seed251's two also overlap by about 0.01 r and were not
-  examined.
-  - *Stall:* `_bounded_gn_step` freezes a joint whose step would cross a bound
-    where it *is*, not at the bound.  On chain304 the error is one arc angle of
-    1.1e-4 that should go to 0; the step takes it to -1.6e-11, so it is frozen
-    at 1.1e-4, and the other joints cannot make up for it.  Every iteration
-    repeats this.
-  - *Huge steps:* freezing leaves J J^T numerically singular, and `_sym_solve`
-    falls back to lstsq only if Cholesky fails, which round-off decides.  When
-    it succeeds the step can be 1e4 or more.  This probably is chain304's blow-up
-    (300 to 1171 at cutoff 0.5r), which did not reproduce in a replay.
-  - *Tried outside NewGD,* on every 10th infeasible state of these 10 runs (198),
-    10 iterations: as it is, 4 become feasible; crossing joints moved to
-    their bound and the rest re-solved for what is left, 178 (the others mostly
-    take huge steps); that and a solve that drops singular values below 1e-6 of
-    the largest, 198, mostly in 1-2 iterations.  Dropping them alone: 23.
-    Not known: what a whole run does with it.
+- **NewGD's inner loop stalled or blew up: fixed** (2026-12-24, NewGD
+  `9575dbd`).  Runs then ended with 200 infeasible states and returned an old
+  state as 'converged': 9 chain runs of the 2026-12-23 benchmark.
+  - *Stall:* `_bounded_gn_step` froze a joint whose step would cross a bound
+    where it *was*.  On chain304 the error was one arc angle of 1.1e-4 that
+    should go to 0; the step took it to -1.6e-11, so it stayed at 1.1e-4, in
+    every iteration.  Now it is moved onto the bound and the others re-solved.
+  - *Huge steps:* with joints held, J J^T is nearly singular, and Cholesky
+    sometimes succeeded all the same, with steps of 1e4 and more.  Now least
+    squares without singular values below 1e-6 of the largest.
+  - On 198 stalled states, 10 iterations: 4 became feasible before, 178 with the
+    first change, 23 with the second, 198 with both.  Whole runs: see "Valid
+    in, valid out".
+- **seed251 (10 joints) is still slow**: with keepValid it is at 726.6 (without the
+  inner-loop fix) and 732.5 (with it) after an hour, valid but far from a
+  minimum (projected gradient 1.06).  With the fix alone Patience ends it at
+  721.6 after 55 min.  Contacts cut the steps to 0.002-0.008, not the inner loop.
 - **Local minima.**  Gradient descent stops in the local minimum its start
   leads to: seed5 40.1 and seed8 64.1, where PSO reaches 21.95 and 27.03.
   Two-stage and direct runs, and two-stage from the rebuilt tree or from
@@ -1610,8 +1627,7 @@ In the order planned:
    relative to the length or the number of links; before stopping, a check that
    the state is not a saddle (a small perturbation, or a few more steps while
    the gradient is not falling).
-9. **NewGD's inner loop** ("Known issues"): move crossing joints onto their
-   bound and drop small singular values.  To be decided.
+9. **NewGD's inner loop**: fixed ("Known issues").
 10. **Guaranteed validity**: done (user, 2026-12-24: the construction gives a
    valid tree, and the descent should keep that, however rarely it matters);
    see "Valid in, valid out".  Not covered: configurations between those
