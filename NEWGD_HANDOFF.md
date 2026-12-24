@@ -1223,9 +1223,13 @@ valid, against the default; total time, 10 workers:
   state before that step, cutoffs 0.5r, 1r and 2r give the same outer step,
   with no overlap after it.  See Known issues.
 
-## Faster 'adaptive': the options together (`adaptiveSpeedStudy.py`, 2026-12-24)
+## Faster 'adaptive': the options together, and pinning (`adaptiveSpeedStudy.py`, `pinStudy.py`, 2026-12-24)
 FAST = `cutoff=0.5 * r` with `avoidStopping=(Patience(rtol=1e-6),
-ProjectedGradient(1e-2))`.
+ProjectedGradient(1e-2))`.  pin = pinStudy.optimizePinned, its last stage with
+FAST's options: at the length-only descent's first collision the colliding
+modules and link ends are pinned where they are (`Pinned()`), the rest goes on
+to its next collision, and so on; then every pin is released and the
+collision-avoiding run starts there (the user's idea; a study, no option).
 
 45 cases that start valid (10 trees and 5 chains of the plan's suite, 20 trees
 and 10 chains more drawn at random from the 2026-12-23 benchmark), all runs
@@ -1235,13 +1239,21 @@ valid, against the default 'adaptive'.  (seed251, a 46th: see below.)
 |---|---|---|---|---|---|
 | FAST, 30 trees | 0.53 | 0.60 | 0.75 | seed206 +1.6% | - |
 | FAST, 15 chains | 0.88 (0.37 without chain304) | 0.46 | 0.43 | chain304 +6.9% | - |
+| pin, 30 trees | 0.37 | 0.44 | 0.48 | seed206 +1.6%, seed222 +36.7% | seed220 -19.6%, seed255 -6.2%, seed209 -2.6% |
+| pin, 15 chains | 0.40 | 0.43 | 0.31 | chain301 +2.5%, chain328 +1.9% | chain304 -5.5% |
 
 - FAST's median change in length is +0.005% (trees) and +0.011% (chains).
   chain304 is the inner-loop blow-up (Known issues): 3.8x the time.
 - With the risky set instead of the cutoff (plan's suite): 0.54 on trees, 0.33
   on chains; with both, 0.50 and 0.29.  Little more than FAST, for more code.
-- Stalled runs stay stalled: seed251 returns the same 736.66 with FAST as
-  in the benchmark.
+- Pinning against FAST: 0.68x the time on trees (faster on 20 of 31, slower on
+  6); on chains no gain (median 0.97, faster on 7 of 15, slower on 6; the
+  total, 0.46, is chain304's blow-up).
+  It saves steps, but the released run can go to another local minimum, better
+  or much worse.  So it is not a safe speed-up; as a cheap second start (keep
+  the shorter of the two) it might be worth a study.
+- Stalled runs stay stalled: seed251 returns the same 736.66 with FAST and
+  with pinning as in the benchmark.
 - 5 trees that start colliding (apart from the above): all valid, every start
   repaired before the first recorded state; FAST 0.59x the time, 0.71x the
   steps, at most +0.49% (seed283).
