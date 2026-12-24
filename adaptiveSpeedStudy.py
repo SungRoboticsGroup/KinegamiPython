@@ -5,7 +5,7 @@
     ... adaptiveSpeedStudy.py --plot [--suite ...] [--out DIR]
 
 Variants (all optimizeTreeLength(collisionCheck='adaptive'), VARIANTS below):
-  base        as it is (projected gradient 3e-3; every pair within 2r)
+  base        the defaults of the time (projected gradient 3e-3; every pair within 2r)
   tol         avoidStopping with projected gradient 1e-2
   cut1, cut05 cutoff 1r and 0.5r (pairs beyond it are not reported)
   risky       riskyOnly: only pairs whose bounding boxes meet are measured (cutoff 2r)
@@ -53,11 +53,12 @@ FIRST_CHAIN = 300                   # seeds from here on are the chain benchmark
 def variants():
     from dubins_gd.stopping import Patience, ProjectedGradient
     tol = dict(avoidStopping=(Patience(rtol=1e-6), ProjectedGradient(1e-2)))
-    # r = 1; 2r was the default cutoff when the study ran
+    # r = 1; the defaults when the study ran: cutoff 2r, projected gradient 3e-3
     pairs = dict(base=dict(cutoff=2.0), cut1=dict(cutoff=1.0), cut05=dict(cutoff=0.5),
                  risky=dict(riskyOnly=True, cutoff=2.0),
                  riskyCut05=dict(riskyOnly=True, cutoff=0.5))
-    return {**pairs, **{'tol' if k == 'base' else k + 'Tol': {**v, **tol} for k, v in pairs.items()}}
+    was = dict(avoidStopping=(Patience(rtol=1e-6), ProjectedGradient(3e-3)))
+    return {**{k: {**v, **was} for k, v in pairs.items()}, **{'tol' if k == 'base' else k + 'Tol': {**v, **tol} for k, v in pairs.items()}}
 
 
 NAMES = ['base', 'tol', 'cut1', 'cut05', 'risky', 'riskyCut05', 'cut1Tol', 'cut05Tol', 'riskyTol', 'riskyCut05Tol']

@@ -119,7 +119,8 @@ def main():
     axes[1].plot(r.cumulative_iter_history, r.inequality_min_history, color='C1')
     axes[1].axhline(-1e-4, color='gray', linestyle=':', label='inequality_tol')
     axes[1].set_yscale('symlog', linthresh=1e-4)
-    axes[2].axhline(3e-3, color='gray', linestyle=':', label='ProjectedGradient tol')
+    axes[2].axhline(3e-3, color='gray', linestyle=':', label='ProjectedGradient tol, length only')
+    axes[2].axhline(5e-3, color='C1', linestyle=':', label='ProjectedGradient tol, avoiding')
     axes[0].set(xlabel='iterations', ylabel='total link length', title='Length')
     axes[1].set(xlabel='iterations', ylabel='smallest clearance (r = %g)' % tree.r,
                 title='Smallest clearance (avoiding run)')

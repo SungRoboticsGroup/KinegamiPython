@@ -1149,15 +1149,16 @@ valid).  In the older 25-tree benchmark only seed122 starts colliding.
   would need a run with that waypoint left free.
 
 ## A looser gradient tolerance (`toleranceStudy.py`, 2026-12-24)
-`optimizeTreeLength(avoidStopping=...)` (default None: unchanged) sets the
-stopping rules of the collision-avoiding runs alone; `FeasibleWithin(20)` is
-added if missing.  Passing `stopping` instead also changes the length-only run
+**Now the default: 5e-3** (`DEFAULT_AVOID_STOPPING`, the user's choice; 3e-3
+before; the length-only run keeps 3e-3).  `optimizeTreeLength(avoidStopping=...)`
+sets the stopping rules of the collision-avoiding runs alone;
+`FeasibleWithin(20)` is added if missing.  Passing `stopping` instead also changes the length-only run
 and drops that rule.
 
 Replay of looser rules on the 2026-12-23 benchmark's recorded runs (exact: the
 runs' own rules stop every replay where its run stopped).  'adaptive':
 
-| rule (now: gradient 3e-3, patience 1e-6) | steps, 72 trees | longer > 1% (max) | steps, 40 chains | max |
+| rule (then: gradient 3e-3, patience 1e-6) | steps, 72 trees | longer > 1% (max) | steps, 40 chains | max |
 |---|---|---|---|---|
 | gradient 5e-3 | 0.82 | 1 (2.6%) | 0.64 | 0.2% |
 | gradient 1e-2 | 0.70 | 2 (2.6%) | 0.44 | 0.2% |
@@ -1169,7 +1170,12 @@ runs' own rules stop every replay where its run stopped).  'adaptive':
 
 - The large losses are saddles: the gradient falls to 3.2e-3 (seed218) or
   5.5e-3 (seed206), stays there for hundreds of steps, and a further descent
-  follows.  3e-3 only just gets past seed218's.
+  follows.  3e-3 only just gets past seed218's; 5e-3 stops there but gets past
+  seed206's.
+- Steps and saddles in between (trees; chains lose at most 0.2% up to 1e-2):
+  4e-3 0.90, 6e-3 0.75, 8e-3 0.72, 1e-2 0.70 of the steps; chains 0.76, 0.56,
+  0.49, 0.44.  seed206 (+1.6%) is lost from 6e-3, seed284 (+0.6%) from 8e-3,
+  seed232 (+0.8%) at 1e-2.
 - Timed runs (`adaptiveSpeedStudy.py`) at 1e-2 on 10 trees and 5 chains with valid starts (all valid):
   0.69x the steps and 0.78x the time on the trees, 0.27x and 0.61x on the
   chains.  Longer by more than 1%: seed206 (1.63%, a saddle); between 0.1%
@@ -1574,9 +1580,30 @@ In the order planned:
    it skips (see the adaptive-schedule section): checking those too would
    have caught the one pass-through found (seed283).
 
-8. **Decisions** (2026-12-24): the gradient tolerance of the collision-avoiding
-   runs (3e-3 now; 5e-3 or 1e-2, "A looser gradient tolerance"), and fixing
-   NewGD's inner loop ("Known issues").  (Done: `cutoff` 0.5r by default.)
+8. **Watch the gradient tolerance** (user, 2026-12-24: 5e-3 for now, keep an
+   eye on it).  Which saddles it stops at rests on one benchmark: replay the
+   tolerances (`toleranceStudy.py`) on every new one.  Ideas: a tolerance
+   relative to the length or the number of links; before stopping, a check that
+   the state is not a saddle (a small perturbation, or a few more steps while
+   the gradient is not falling).
+9. **NewGD's inner loop** ("Known issues"): move crossing joints onto their
+   bound and drop small singular values.  To be decided.
+10. **Guaranteed validity** (user, 2026-12-24: the construction gives a valid
+   tree, and the descent should keep that, however rarely it matters).  Under
+   discussion; what holds now:
+   - A cutoff cannot hide an overlap at an evaluated state, but nothing bounds
+     a step by it.  An outer step that leaves an overlap over 0.01 r is halved
+     at most 8 times and then taken regardless; the state after the inner
+     loop's repair is only recorded as infeasible, never rejected.
+   - On valid starts of the 2026-12-23 benchmark ('adaptive', 72 trees and 40
+     chains, 122,351 states): 25 runs left feasibility at some point, 363
+     times, 293 of them chain329 by at most 3e-4 r; worst overlap 0.012 r
+     (seed251).  No run ended infeasible.
+   - Proposal: accept an outer step only if the state after the repair is
+     valid, else return to the last valid state and halve the step, stopping
+     there when it gets too small; and a last fallback in `optimizeTreeLength`
+     that returns the latest state (at worst the start) that passes
+     `detectCollisions`.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

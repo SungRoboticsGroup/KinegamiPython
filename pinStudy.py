@@ -39,7 +39,8 @@ from dubins_gd import DEFAULT_STOPPING, OnAxis, Pinned, optimize_tree
 from dubins_gd.constraints import axis_coordinates
 from dubins_gd.path_optimizer import TreeModel, _bounded_gn_step
 from dubins_gd.stopping import FeasibleWithin
-from dubinsGradientDescent import (DEFAULT_CUTOFF_RADII, DEFAULT_FEASIBLE_WITHIN, DEFAULT_MAX_VIOLATION_RADII, clearanceInequality,
+from dubinsGradientDescent import (DEFAULT_AVOID_STOPPING, DEFAULT_CUTOFF_RADII, DEFAULT_FEASIBLE_WITHIN,
+                                   DEFAULT_MAX_VIOLATION_RADII, clearanceInequality,
                                    defaultSpacing, fromPathTree, nodeName, riskyCheckpoint, searchCollisionFree,
                                    stopAtFirstCollision, toPathTree)
 from tubeClearance import EdgeObject
@@ -241,7 +242,7 @@ def optimizePinned(tree, configurations, record, options, check=False):
     released = q if rounds else None            # (a state of the last descent, or its first when that failed)
 
     # as optimizeTreeLength's collision-avoiding run
-    stopping = tuple(options.get('avoidStopping', DEFAULT_STOPPING)) + (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),)
+    stopping = tuple(options.get('avoidStopping', DEFAULT_AVOID_STOPPING)) + (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),)
     if options.get('riskyOnly'):
         clearanceOptions['riskyOnly'] = True
         inequality, clearance = clearanceInequality(tree, **clearanceOptions)

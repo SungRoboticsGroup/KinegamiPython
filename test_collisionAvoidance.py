@@ -21,7 +21,7 @@ import warnings
 
 import numpy as np
 
-from dubinsGradientDescent import (DEFAULT_FEASIBLE_WITHIN, DEFAULT_MARGIN_RADII, clearanceInequality,
+from dubinsGradientDescent import (DEFAULT_AVOID_STOPPING, DEFAULT_FEASIBLE_WITHIN, DEFAULT_MARGIN_RADII, clearanceInequality,
                                    optimizeTreeLength, searchCollisionFree, stopAtFirstCollision, toPathTree)
 from dubins_gd import DEFAULT_STOPPING, optimize_tree
 from dubins_gd.stopping import Patience, ProjectedGradient
@@ -261,6 +261,11 @@ def testAvoidStopping():
     assert n < len(run.result.alpha_history) + 1
     assert np.array_equal(loose.result.q_history[:n], run.result.q_history[:n])
     assert loose.result.grad_norm_history[n - 1] <= 1e-2 < min(loose.result.grad_norm_history[:n - 1])
+    tolerance = {}                                      # by default: 5e-3, and the length-only run's 3e-3; both recorded
+    for name, stage in runRecord.loadRun(run.record).stages.items():
+        tolerance[name] = [r['tol'] for r in stage.info['kwargs']['stopping'] if r['rule'] == 'ProjectedGradient']
+    assert tolerance == {'lengthOnly': [3e-3], run.strategy: [5e-3]}, tolerance
+    assert runRecord.loadRun(run.record).arguments['avoidStopping'] == DEFAULT_AVOID_STOPPING
     stage = runRecord.loadRun(loose.record).stages[loose.strategy]
     assert [r['rule'] for r in stage.info['kwargs']['stopping']] == ['Patience', 'ProjectedGradient', 'FeasibleWithin']
     again, rerun = runRecord.resumeRun(loose.record)

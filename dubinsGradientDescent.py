@@ -62,7 +62,7 @@ from spatialmath.base import transl, trotx, trotz
 from dubins_gd import (ArcYSegment, DubinsChain, Free, Joint as GDJoint, OnAxis, PathTree,
                        Pinned, RxSegment, TxSegment, optimize_tree)
 from dubins_gd.path_optimizer import TreeRun
-from dubins_gd.stopping import Custom, DEFAULT_STOPPING, FeasibleWithin, Stop
+from dubins_gd.stopping import Custom, DEFAULT_STOPPING, FeasibleWithin, Patience, ProjectedGradient, Stop
 
 from KinematicTree import KinematicTree, isWaypoint
 from PathCSC import PathCSC
@@ -707,6 +707,9 @@ def _budgetWarnings(budget: dict, spacing: float, r: float, actual: bool = False
 
 DEFAULT_MARGIN_RADII = 0.0        # optimizeTreeLength's default clearance margin, in units of r
 DEFAULT_CUTOFF_RADII = 0.5        # collision-avoiding runs measure pairs within this of the margin, in units of r (2 before 2026-12-24)
+# stopping rules of the collision-avoiding runs; the gradient tolerance (3e-3, as in DEFAULT_STOPPING, before
+# 2026-12-24) trades steps against stopping at saddles (toleranceStudy.py)
+DEFAULT_AVOID_STOPPING = (Patience(rtol=1e-6), ProjectedGradient(5e-3))
 DEFAULT_FEASIBLE_WITHIN = 20      # outer steps a collision-avoiding run may take to become feasible
 DEFAULT_MAX_VIOLATION_RADII = 0.01   # optimizeTreeLength's default max_inequality_violation, in units of r
 
@@ -807,14 +810,16 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
       is checked before the run (with a given spacing too) and after it, with
       the largest spacing in the final state (run.clearanceBudget), with a
       warning if it fails;
-    - stopping defaults to DEFAULT_STOPPING plus
+    - avoidStopping, the collision-avoiding runs' stopping rules, defaults to
+      DEFAULT_AVOID_STOPPING (projected gradient 5e-3; the length-only run
+      keeps DEFAULT_STOPPING's 3e-3) plus
       FeasibleWithin(DEFAULT_FEASIBLE_WITHIN): a start that cannot be made
       collision-free (tubes passing through each other) is given up after 20
       outer steps instead of Patience's 200 (run.result.converged is False).
-      Passing stopping replaces the rules of every run, the length-only one
-      included; avoidStopping (default None: as above) those of the
-      collision-avoiding runs alone, FeasibleWithin(DEFAULT_FEASIBLE_WITHIN)
-      being added if it has no FeasibleWithin;
+      FeasibleWithin(DEFAULT_FEASIBLE_WITHIN) is added to an avoidStopping
+      that has no FeasibleWithin.  Passing stopping replaces the rules of
+      every run, the length-only one included (avoidStopping, if also given,
+      still sets the collision-avoiding runs');
     - max_inequality_violation defaults to DEFAULT_MAX_VIOLATION_RADII r
       (0.01 r): an outer step that leaves two tubes overlapping by more is
       halved (up to 8 times).  This keeps a step from carrying one tube
@@ -877,6 +882,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
         configurations = [[joint.state for joint in tree.Joints]]
     if avoid and cutoff is None:                    # (resolved here so that the record states it)
         cutoff = DEFAULT_CUTOFF_RADII * tree.r
+    if avoid and avoidStopping is None and 'stopping' not in optimizeKwargs:
+        avoidStopping = DEFAULT_AVOID_STOPPING
     recorder = None
     # options added since records exist: in the record only if set, so that
     # earlier records still match their call
@@ -933,7 +940,6 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
         constrained = dict(optimizeKwargs)
         constrained.setdefault('max_inequality_violation', DEFAULT_MAX_VIOLATION_RADII * tree.r)
         giveUp = (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),)
-        constrained.setdefault('stopping', DEFAULT_STOPPING + giveUp)
         if avoidStopping is not None:
             constrained['stopping'] = tuple(avoidStopping) + (
                 () if any(isinstance(rule, FeasibleWithin) for rule in avoidStopping) else giveUp)
