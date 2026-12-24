@@ -1118,6 +1118,32 @@ threads.
   (`toPathTree` pins leaf waypoints) on the length was not measured: it
   would need a run with that waypoint left free.
 
+## Could pairs be checked lazily? (`lazyPairStudy.py`, 2026-12-24; a measurement only)
+Replays recorded states of 14 tree and 10 chain 'adaptive' runs (their
+collision-avoiding stage).  Lazy: a (configuration, pair) is measured only
+once the motion of its objects since its last check could have brought its
+clearance to `near`.  Output `save/lazyPairs/` (results.json, lazyPairs.png).
+Median evaluate time over the current one (cutoff 2r):
+
+| | trees | chains |
+|---|---|---|
+| lazy, near 0.1 r | 0.39 | 0.32 |
+| lazy, near 0.5 r | 0.50 | 0.39 |
+| no laziness, cutoff 0.1 r | 0.48 | 0.45 |
+| no laziness, cutoff 0.5 r | 0.59 | 0.56 |
+| no pair measured (fixed cost) | 0.17 | 0.23 |
+
+- Lowering the existing `cutoff` option gets most of the gain with no new
+  code; laziness adds 0.09 (trees) and 0.17 (chains) at 0.5 r.
+- Within 2r: 17.8% of (configuration, pair)s on trees, 10.1% on chains; due
+  at near 0.5 r: 10.0% and 2.5%.
+- Measured values are identical, and no left-out pair overlapped there or at
+  the next state.  But these states come from runs that saw every pair
+  within 2r.  An outer step moves a pair up to 0.72 r (trees, 99th
+  percentile), so with near or cutoff 0.1 r a step could reach a pair the
+  optimizer was not told about.  Whether 0.5 r changes the runs needs runs.
+- Not included: lazy's own bookkeeping (the motion of each object).
+
 ## Local minima on seed5 and seed8 (`localMinimaStudy.py`, 2026-12-23; a study only)
 Do other starts reach PSO's basin (21.95 / 27.03)?  Starts: the tree's own
 variables plus Gaussian noise of standard deviation 1e-2, 3e-2, 1e-1 (run
