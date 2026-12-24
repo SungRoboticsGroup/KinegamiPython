@@ -10,10 +10,10 @@ Open problems: "Known issues" and "Next steps" at the end.
 ## Where the source is
 - Repository: https://github.com/SungRoboticsGroup/DubinsPathOptimization
 - **Here it is the git submodule `external/DubinsPathOptimization`**
-  (pinned at `f1cfe17`, the NewGD branch `inequality-constraints`:
+  (pinned at `a710396`, not pushed yet, the NewGD branch `inequality-constraints`:
   inequality constraints, giving up on unreachable feasible sets, starting
   from a recorded state, recording and resuming, the `Custom` stopping
-  rule; pushed 2026-12-22, not
+  rule, `keep_feasible`; pushed up to `f1cfe17`, not
   merged into NewGD's `main`; push it before pushing a KinegamiPython commit
   that pins a newer commit of it), installed into `.venv` in editable mode as the
   package `dubins_gd` (`requirements.txt` has
@@ -1185,6 +1185,30 @@ runs' own rules stop every replay where its run stopped).  'adaptive':
   seed251, chain301, chain326, chain304; 'always': seed251 and 6 chains).
   Their results are valid, but shorter ones were in reach.
 
+## Valid in, valid out (`keepValid`, 2026-12-24)
+`optimizeTreeLength(keepValid=True)`, the default (not for 'never'): if the tree
+given passes `detectCollisions` in the configurations given, so does the
+result, with every node condition within 1e-4, and it is no longer (to 1e-6).
+1. **During the run** (NewGD's `keep_feasible`): a step from a feasible state is
+   accepted only if the state *after* the inner loop's repair is feasible (node
+   conditions, no overlap); else the run goes back and halves it, at most 10
+   times, then stops there.  (`max_inequality_violation` bounds only the outer
+   step's overshoot, and gives up after 8 halvings.)  A trial state longer than
+   twice the start is refused without measuring its clearances: they are
+   sampled in proportion to the length, and a huge inner step (1e7) ran out of
+   memory.
+2. **At the end** (`lastValidState`): if verifyFinal's check, the node
+   conditions or the length fail on the rebuilt tree, a late state of the run
+   (then of the length-only run) that passes all three is returned, at worst
+   the tree as given; `run.fallback` says which.  Needs verifyFinal.
+
+The guarantee rests on these two checks, not on the inner loop working:
+`testKeepValidFaultyRepair` replaces 30% of its steps by random ones, and
+`testKeepValidFallback` makes the final check fail.  It is for the
+configurations given and `detectCollisions`' own tolerance, not for
+configurations in between or the states a step passes over.  Records made
+before have no `keepValid` and rerun without it.
+
 ## Fewer pairs evaluated: smaller cutoff or a risky set (`adaptiveSpeedStudy.py`, 2026-12-24)
 Two ways to measure fewer (configuration, pair)s in the collision-avoiding
 runs.  Since this study the default `cutoff` is 0.5r
@@ -1588,22 +1612,11 @@ In the order planned:
    the gradient is not falling).
 9. **NewGD's inner loop** ("Known issues"): move crossing joints onto their
    bound and drop small singular values.  To be decided.
-10. **Guaranteed validity** (user, 2026-12-24: the construction gives a valid
-   tree, and the descent should keep that, however rarely it matters).  Under
-   discussion; what holds now:
-   - A cutoff cannot hide an overlap at an evaluated state, but nothing bounds
-     a step by it.  An outer step that leaves an overlap over 0.01 r is halved
-     at most 8 times and then taken regardless; the state after the inner
-     loop's repair is only recorded as infeasible, never rejected.
-   - On valid starts of the 2026-12-23 benchmark ('adaptive', 72 trees and 40
-     chains, 122,351 states): 25 runs left feasibility at some point, 363
-     times, 293 of them chain329 by at most 3e-4 r; worst overlap 0.012 r
-     (seed251).  No run ended infeasible.
-   - Proposal: accept an outer step only if the state after the repair is
-     valid, else return to the last valid state and halve the step, stopping
-     there when it gets too small; and a last fallback in `optimizeTreeLength`
-     that returns the latest state (at worst the start) that passes
-     `detectCollisions`.
+10. **Guaranteed validity**: done (user, 2026-12-24: the construction gives a
+   valid tree, and the descent should keep that, however rarely it matters);
+   see "Valid in, valid out".  Not covered: configurations between those
+   given, and passing through between two valid states (it would take a limit
+   on each step's motion).
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

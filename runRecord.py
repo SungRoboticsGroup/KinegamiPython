@@ -405,7 +405,7 @@ def resumeRun(directory: str, **overrides):
     if arguments['cutoff'] is None and arguments['collisionCheck'] != 'never':
         raise ValueError(f"{directory} records a call made when the default cutoff was 2r (before 2026-12-24), "
                          f"which cannot be resumed; rerun it with cutoff={2 * arguments['tree'].r} in a new record directory")
-    arguments = {**arguments, **overrides}
+    arguments = {'keepValid': False, **arguments, **overrides}      # (recorded only when on, since 2026-12-24)
     optimizeKwargs = arguments.pop('optimizeKwargs')
     tree = arguments.pop('tree')
     return optimizeTreeLength(tree, record=directory, **arguments, **optimizeKwargs)

@@ -23,7 +23,9 @@ import numpy as np
 
 from dubinsGradientDescent import (DEFAULT_AVOID_STOPPING, DEFAULT_FEASIBLE_WITHIN, DEFAULT_MARGIN_RADII, clearanceInequality,
                                    optimizeTreeLength, searchCollisionFree, stopAtFirstCollision, toPathTree)
-from dubins_gd import DEFAULT_STOPPING, optimize_tree
+import dubinsGradientDescent
+from dubinsGradientDescent import countCollisions
+from dubins_gd import DEFAULT_STOPPING, optimize_tree, path_optimizer
 from dubins_gd.stopping import Patience, ProjectedGradient
 import runRecord
 from test_dubinsGradientDescent import randomTree
@@ -273,6 +275,91 @@ def testAvoidStopping():
     return f"{n} steps instead of {len(run.result.alpha_history) + 1}"
 
 
+def valid(tree, start, run, configurations):
+    """What keepValid promises, checked apart from the optimizer's own report."""
+    assert countCollisions(tree, configurations) == [0] * len(configurations)
+    assert run.collisions == [0] * len(configurations)
+    assert run.tree_after.condition_error_norm() < 1e-4
+    assert tree.totalLength() <= start.totalLength() * (1 + 2e-6), (tree.totalLength(), start.totalLength())
+    assert abs(tree.totalLength() - sum(j.neutralLength for j in tree.Joints)
+               - run.tree_after.edge_length()) < 1e-6           # the tree returned is the run's
+
+
+def testKeepValidFaultyRepair():
+    """The guarantee does not rest on NewGD's inner loop working: with steps
+    of it replaced by large random ones, a valid start still gives a valid
+    result no longer than it, and every state of the run stays valid."""
+    tree = randomTree(7, 4, 0.0)
+    configurations = randomConfigurations(tree, 1, seed=7)
+    assert countCollisions(tree, configurations) == [0] * len(configurations)
+    step, out = path_optimizer._bounded_gn_step, []
+    try:
+        for seed in range(3):
+            rng = np.random.default_rng(seed)
+
+            def faulty(J, e, q, q_min, q_max, *args):
+                q_new = step(J, e, q, q_min, q_max, *args)
+                return np.clip(q_new + rng.normal(0, 1, len(q)), q_min, q_max) if rng.random() < 0.3 else q_new
+            path_optimizer._bounded_gn_step = faulty
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                result, run = optimizeTreeLength(tree, collisionCheck='always', configurations=configurations,
+                                                 record=False, max_iter_before_final_pass=400)
+            path_optimizer._bounded_gn_step = step
+            valid(result, tree, run, configurations)
+            n = len(run.result.alpha_history) + 1
+            assert max(run.result.constraint_error_history[:n]) < 1e-4
+            assert np.nanmin(run.result.inequality_min_history[:n]) >= -1e-4
+            out.append(f"{run.result.n_rejected} rejected of {n}, length {result.totalLength():.2f}")
+    finally:
+        path_optimizer._bounded_gn_step = step
+    assert not out[0].startswith('0 ')
+    return f"start {tree.totalLength():.2f}; " + '; '.join(out)
+
+
+def testKeepValidFallback():
+    """When the final check fails, the result is an earlier state of the run
+    that passes it, or the tree as given (the check is replaced by one that
+    also refuses every tree shorter than some length)."""
+    tree = randomTree(7, 4, 0.0)
+    configurations = randomConfigurations(tree, 1, seed=7)
+    result, run = optimizeTreeLength(tree, collisionCheck='always', configurations=configurations, record=False)
+    assert run.fallback is None and run.fallbackSeconds < 1
+    count, out = dubinsGradientDescent.countCollisions, []
+    lengths = np.array(run.result.path_length_history)
+    modules = sum(j.neutralLength for j in tree.Joints)
+    try:
+        for share in (0.3, 0.0):                        # refuse all but the longest 30% of the way down, all but the start
+            shortest = modules + lengths[-1] + (1 - share) * (lengths[0] - lengths[-1]) - (1e-9 if share == 0 else 0)
+            dubinsGradientDescent.countCollisions = lambda t, c: (
+                count(t, c) if t.totalLength() >= shortest - 1e-9 else [1] * len(c))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                early, back = optimizeTreeLength(tree, collisionCheck='always', configurations=configurations, record=False)
+            assert any('returned' in str(w.message) for w in caught)
+            valid(early, tree, back, configurations)
+            assert early.totalLength() >= shortest - 1e-6
+            if share:
+                k = back.fallback['state']
+                assert back.fallback['source'] == 0 and lengths[k + 1] + modules < shortest + 1e-3   # the last that passes
+            out.append(f"{back.fallback} length {early.totalLength():.2f}")
+        calls = []                                      # refuse everything but the second tree checked, the start
+
+        def onlyStart(t, c):
+            calls.append(t)
+            return count(t, c) if len(calls) == 2 else [1] * len(c)
+        dubinsGradientDescent.countCollisions = onlyStart
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            same, back = optimizeTreeLength(tree, configurations=configurations, record=False)
+        assert back.fallback['source'] == 'start'
+        valid(same, tree, back, configurations)
+        out.append(f"{back.fallback} length {same.totalLength():.2f}")
+    finally:
+        dubinsGradientDescent.countCollisions = count
+    return f"start {tree.totalLength():.2f}, normally {result.totalLength():.2f}; " + '; '.join(out)
+
+
 def testUnrepairableStartGivesUp():
     """From a length-only result with tubes through each other (clearance
     -1.5 r), no state becomes feasible: the run gives up (after
@@ -304,9 +391,12 @@ def testUnrepairableStartGivesUp():
 if __name__ == '__main__':
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
     tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testStopAtCollision, testAdaptive,
-             testCheckEveryN, testCollisionCheckValues, testAutoTwoStage, testAvoidStopping, testUnrepairableStartGivesUp]
+             testCheckEveryN, testCollisionCheckValues, testAutoTwoStage, testAvoidStopping, testUnrepairableStartGivesUp,
+             testKeepValidFaultyRepair, testKeepValidFallback]
     if '--slow' in sys.argv:
         tests.append(testAutoFallback)
+    named = [a for a in sys.argv[1:] if not a.startswith('-')]      # run only these
+    tests = [t for t in tests if not named or t.__name__ in named]
     failed = 0
     for test in tests:
         start = time.time()

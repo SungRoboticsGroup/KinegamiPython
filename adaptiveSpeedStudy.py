@@ -11,6 +11,8 @@ Variants (all optimizeTreeLength(collisionCheck='adaptive'), VARIANTS below):
   risky       riskyOnly: only pairs whose bounding boxes meet are measured (cutoff 2r)
   riskyCut05  risky, and of those only the pairs within 0.5r reported
   *Tol        that variant with tol's stopping rules
+  free, kept  the defaults since 2026-12-24 (cutoff 0.5r, gradient 5e-3) without
+              and with keepValid; alwaysFree, alwaysKept: from the tree itself
   pin:X       pinStudy.optimizePinned, its last stage with X's options
 Trees and configurations are the 2026-12-23 benchmark's (current + 3 random).
 The suites: 'valid' (starts without collisions; conclusions rest on it),
@@ -47,6 +49,9 @@ SUITES = dict(
     wider=[(252, 4), (294, 4), (203, 4), (239, 5), (281, 5), (274, 5), (254, 6), (240, 6), (261, 6), (234, 7), (255, 7),
            (220, 7), (256, 8), (207, 8), (228, 8), (222, 9), (208, 9), (250, 9), (251, 10), (244, 10), (258, 10),
            (300, 4), (325, 4), (301, 5), (326, 5), (312, 6), (317, 6), (323, 7), (303, 7), (319, 8), (324, 8)])
+# runs NewGD's inner loop stalled in (all start valid)
+SUITES['stalled'] = [(301, 5), (326, 5), (337, 6), (328, 7), (304, 8), (251, 10)]
+SUITES['stalledAlways'] = [(310, 4), (301, 5), (321, 5), (327, 6), (337, 6), (328, 7)]
 FIRST_CHAIN = 300                   # seeds from here on are the chain benchmark's
 
 
@@ -58,11 +63,16 @@ def variants():
                  risky=dict(riskyOnly=True, cutoff=2.0),
                  riskyCut05=dict(riskyOnly=True, cutoff=0.5))
     was = dict(avoidStopping=(Patience(rtol=1e-6), ProjectedGradient(3e-3)))
-    return {**{k: {**v, **was} for k, v in pairs.items()}, **{'tol' if k == 'base' else k + 'Tol': {**v, **tol} for k, v in pairs.items()}}
+    study = {**{k: {**v, **was} for k, v in pairs.items()}, **{'tol' if k == 'base' else k + 'Tol': {**v, **tol} for k, v in pairs.items()}}
+    return {**{k: dict(keepValid=False, **v) for k, v in study.items()},
+            'free': dict(keepValid=False), 'kept': dict(keepValid=True),
+            'alwaysFree': dict(keepValid=False, collisionCheck='always'),
+            'alwaysKept': dict(keepValid=True, collisionCheck='always')}
 
 
 NAMES = ['base', 'tol', 'cut1', 'cut05', 'risky', 'riskyCut05', 'cut1Tol', 'cut05Tol', 'riskyTol', 'riskyCut05Tol']
 NAMES += ['pin:' + v for v in NAMES]
+KEEP = ['free', 'kept', 'alwaysFree', 'alwaysKept']
 
 
 def labelOf(seed, joints):
@@ -173,8 +183,10 @@ def runCase(job):
             result, run = optimizeTreeLength(tree, configurations=configurations, record=folder, **variants()[variant])
             signal.alarm(0)
             seconds = time.time() - began - run.recordingSeconds - run.verifySeconds
-            record.update(cpuSeconds=run.cpu_seconds, lengthSteps=len(run.search.lengthRun.result.q_history),
-                          searchIndex=run.search.index)
+            record.update(cpuSeconds=run.cpu_seconds, rejected=run.result.n_rejected, fallback=run.fallback,
+                          fallbackSeconds=run.fallbackSeconds)
+            if getattr(run, "search", None) is not None:
+                record.update(lengthSteps=len(run.search.lengthRun.result.q_history), searchIndex=run.search.index)
         r = run.result
         alphas = np.array(r.alpha_history)
         g = np.array(r.inequality_min_history)
@@ -296,7 +308,7 @@ def report(args):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--variants', nargs='+', default=NAMES, choices=NAMES)
+    p.add_argument('--variants', nargs='+', default=NAMES, choices=NAMES + KEEP)
     p.add_argument('--suite', choices=list(SUITES), default='valid')
     p.add_argument('--cases', nargs='+', help='only these (seed206 chain335 ...)')
     p.add_argument('--baseline', default='base')
