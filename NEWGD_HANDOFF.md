@@ -1023,6 +1023,35 @@ speed-ups).  The chains finished at 15:15.  The trees were stopped at
 `--plot` regenerates the summary.  Times are with 20-21 processes on 22
 threads.
 
+**Report valid and colliding starts separately (user, 2026-12-24).**  A
+start is 'colliding' if the tree as given has a KinematicTree collision in
+any of its 4 configurations: a different problem (repair, then shorten), and
+not the main application.  27 of the 100 trees start colliding (25 of the 97
+finished) and none of the 40 chains; the optimizer's own clearance gives the
+same split.  `--plot` now writes one report per suite, in `valid/` and
+`colliding/`, and `--starts valid|colliding|all` picks what to run (default
+valid).  In the older 25-tree benchmark only seed122 starts colliding.
+
+| suite | variant | valid | median length / length-only | median time (s) |
+|---|---|---|---|---|
+| trees, valid starts (72) | twoStage | 47 | 1.000 | 129 |
+| | always | 72 | 1.077 | 465 |
+| | **adaptive** | **72** | 1.077 | 367 |
+| | staged | 72 | 1.037 | 152 |
+| trees, colliding starts (25) | twoStage | 13 | 1.000 | 332 |
+| | always | 23 | 1.461 | 1251 |
+| | adaptive | 24 | 1.343 | 1080 |
+| | staged | 24 | 1.018 | 609 |
+
+- Valid starts: always, adaptive and staged succeed on all 72 trees, and
+  adaptive is within 1% of always on every one (0.82x its total time).
+  staged is 9% shorter than adaptive in total, at 0.84x its time.
+- Every tree failure of those three, and both trees where adaptive and always
+  differ by more than 1% (seed257, seed292), start colliding.
+- Of the unfinished trees, seed215 starts valid, seed202 and seed265 colliding.
+- The chain numbers below are all valid starts.  The tree numbers below mix
+  the two suites (mixed plots and summary: `mixedStarts/`).
+
 | set | variant | valid | median length / length-only | median time (s) |
 |---|---|---|---|---|
 | trees (97) | never | 18 | 1.000 | 15.6 |
@@ -1133,6 +1162,8 @@ Median evaluate time over the current one (cutoff 2r):
 | no laziness, cutoff 0.5 r | 0.59 | 0.56 |
 | no pair measured (fixed cost) | 0.17 | 0.23 |
 
+- 12 of the 14 trees start valid; on those alone the medians are the same to
+  within 0.01.
 - Lowering the existing `cutoff` option gets most of the gain with no new
   code; laziness adds 0.09 (trees) and 0.17 (chains) at 0.5 r.
 - Within 2r: 17.8% of (configuration, pair)s on trees, 10.1% on chains; due

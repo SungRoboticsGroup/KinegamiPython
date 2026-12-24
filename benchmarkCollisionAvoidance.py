@@ -8,6 +8,7 @@ Usage:
     python benchmarkCollisionAvoidance.py --max-violation 0.01 --out save/benchmark_maxviol
     python benchmarkCollisionAvoidance.py --joints 4 10 --first-seed 200 --trees 100 --out DIR
     python benchmarkCollisionAvoidance.py --chains --joints 4 8 --first-seed 300 --trees 40 --out DIR
+    python benchmarkCollisionAvoidance.py --starts colliding --joints 4 10 --first-seed 200 --trees 100 --out DIR
 
 For each tree (test_dubinsGradientDescent.randomTree with seed s, 4-8 joints and a
 branching probability chosen from the seed; with --joints LO HI, LO + s % (HI - LO + 1)
@@ -31,6 +32,13 @@ seed 7), it runs, each checked on the tree rebuilt as a KinematicTree:
 (Before 2026-12-23 the variants were lengthOnly, twoStage, direct, periodic and auto;
 --plot reads results.jsonl files with those names.)
 
+Two suites, never mixed in a report: 'valid' starts (the tree as given has no
+KinematicTree collision in any of its configurations; the case of interest) and
+'colliding' starts (it has one in at least one configuration, so avoiding collisions
+first means repairing the start).  --starts chooses which of the seeds to run ('valid' by
+default, 'colliding' or 'all'); --trees counts seeds before that choice.  Each suite is
+plotted and summarized on its own, in DIR/valid/ and DIR/colliding/.
+
 Checks per result: total link length; time (wall, single-threaded BLAS, leaving out
 recording and the final KinematicTree check, run.recordingSeconds and run.verifySeconds;
 before 2026-12-23 times included the final check, about 0.2-0.4 s per configuration
@@ -52,10 +60,11 @@ finished tree is appended to
 DIR/results.jsonl (so an interrupted run keeps what it finished; rerunning skips trees
 already there).  Each optimizeTreeLength call's run record (runRecord.py) goes to
 DIR/runs/ (or $KINEGAMI_RUN_DIR); results.jsonl gives each variant's record directory.  Trees and configurations are saved to DIR/trees/ for
-viewConfigurations.py / inspectOverlaps.py.  --plot writes DIR/lengths.png,
-DIR/times.png, DIR/timeVsJoints.png (time per variant against the number of real
-joints) and DIR/summary.md (validity, lengths and times per variant, then per joint
-count) from results.jsonl.  Each record has kind ('tree' or 'chain'), joints (real
+viewConfigurations.py / inspectOverlaps.py.  --plot writes, in each suite's folder,
+lengths.png, times.png, timeVsJoints.png (time per variant against the number of real
+joints) and summary.md (validity, lengths and times per variant, then per joint
+count) from results.jsonl.  DIR/starts.json holds each seed's collisions per
+configuration at the start (startCollisions), computed when missing.  Each record has kind ('tree' or 'chain'), joints (real
 joints) and treeJoints (all joints of the KinematicTree, waypoints included).
 """
 import os
@@ -100,6 +109,52 @@ def spec(seed, joints=None, chains=False):
     return 'tree', n, float(rng.choice(BRANCHING))
 
 
+def makeTree(seed, joints=None, chains=False):
+    """(tree, configurations) of this seed: current + 3 random configurations."""
+    from test_dubinsGradientDescent import randomChain, randomTree
+    from test_tubeClearance import randomConfigurations
+    _, n, branching = spec(seed, joints, chains)
+    tree = randomChain(seed, n) if chains else randomTree(seed, n, branching)
+    return tree, randomConfigurations(tree, 3, seed=7)
+
+
+def startCollisions(tree, configurations):
+    """KinematicTree.detectCollisions of the tree as given, per configuration."""
+    counts = []
+    for configuration in configurations:
+        moved = copy.deepcopy(tree)
+        moved.setConfiguration(list(configuration))
+        counts.append(int(moved.detectCollisions()))
+    return counts
+
+
+def _startOf(job):
+    warnings.simplefilter('ignore')
+    return job[0], startCollisions(*makeTree(*job))
+
+
+def classifyStarts(out, jobs, workers):
+    """{seed: collisions per configuration at the start} for jobs (seed,
+    joints, chains), kept in out/starts.json."""
+    import multiprocessing
+    path = os.path.join(out, 'starts.json')
+    known = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            known = {int(k): v for k, v in json.load(f).items()}
+    missing = [j for j in jobs if j[0] not in known]
+    if missing:
+        with multiprocessing.get_context('fork').Pool(workers) as pool:
+            known.update(pool.imap_unordered(_startOf, missing))
+        with open(path, 'w') as f:
+            json.dump({k: known[k] for k in sorted(known)}, f)
+    return known
+
+
+def suiteOf(collisions):
+    return 'colliding' if sum(collisions) else 'valid'
+
+
 def measure(result, run, configurations, seconds):
     from test_tubeClearance import referenceClearances, smallestFlatClearances, smallestTrueClearances
     from tubeClearance import buildTreeClearance
@@ -129,17 +184,14 @@ def measure(result, run, configurations, seconds):
 
 def runTree(seed, out, flatEnds=True, maxViolation=None, trueDistance=False, joints=None, chains=False):
     from dubinsGradientDescent import optimizeTreeLength
-    from test_dubinsGradientDescent import randomChain, randomTree
-    from test_tubeClearance import randomConfigurations
     warnings.simplefilter('ignore')
     kind, n, branching = spec(seed, joints, chains)
     label = f"{'chain' if chains else 'seed'}{seed}_{n}joints"
     record = dict(seed=seed, label=label, kind=kind, joints=n, branching=branching, flatEnds=flatEnds,
                   trueDistance=trueDistance, maxViolation=maxViolation)
     try:
-        tree = randomChain(seed, n) if chains else randomTree(seed, n, branching)
+        tree, configurations = makeTree(seed, joints, chains)
         record['treeJoints'] = len(tree.Joints)
-        configurations = randomConfigurations(tree, 3, seed=7)
         trees = os.path.join(out, 'trees')
         os.makedirs(trees, exist_ok=True)
         with open(os.path.join(trees, f"{label}_configs.json"), 'w') as f:
@@ -207,8 +259,11 @@ def run(args):
             done = {json.loads(line)['seed'] for line in f if line.strip()}
     joints = tuple(args.joints) if args.joints else None
     seeds = [s for s in range(args.first_seed, args.first_seed + args.trees) if s not in done]
+    if args.starts != 'all':
+        starts = classifyStarts(args.out, [(s, joints, args.chains) for s in seeds], args.workers)
+        seeds = [s for s in seeds if suiteOf(starts[s]) == args.starts]
     seeds.sort(key=lambda s: (spec(s, joints, args.chains)[1], s))       # smallest first
-    print(f"{len(seeds)} trees to run ({len(done)} already in {path}), {args.workers} workers", flush=True)
+    print(f"{len(seeds)} trees to run (starts: {args.starts}; {len(done)} already in {path}), {args.workers} workers", flush=True)
     with multiprocessing.get_context('fork').Pool(args.workers) as pool:
         for record in pool.imap_unordered(_runTree, [(s, args.out, not args.round_ends, args.max_violation, args.true_distance, joints, args.chains)
                                              for s in seeds]):
@@ -233,12 +288,27 @@ def legacyNames(record):
 
 
 def plot(args):
+    """Each suite's plots and summary, in its own folder."""
+    with open(os.path.join(args.out, 'results.jsonl')) as f:
+        records = [legacyNames(json.loads(line)) for line in f if line.strip()]
+    # (joints=None regenerates treeSpec's trees: the records of before --joints)
+    def job(r):
+        chains = r.get('kind') == 'chain'
+        return r['seed'], ((r['joints'], r['joints']) if chains or r['joints'] != treeSpec(r['seed'])[0] else None), chains
+    starts = classifyStarts(args.out, [job(r) for r in records], args.workers)
+    for suite in ('valid', 'colliding'):
+        chosen = [r for r in records if suiteOf(starts[r['seed']]) == suite]
+        if chosen:
+            os.makedirs(os.path.join(args.out, suite), exist_ok=True)
+            plotSuite(chosen, os.path.join(args.out, suite), suite)
+        else:
+            print(f"No {suite} starts")
+
+
+def plotSuite(records, out, suite):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    path = os.path.join(args.out, 'results.jsonl')
-    with open(path) as f:
-        records = [legacyNames(json.loads(line)) for line in f if line.strip()]
     errors = [r for r in records if 'error' in r]
     records = sorted((r for r in records if 'error' not in r), key=lambda r: (r['joints'], r['seed']))
     avoiding = ['twoStage', 'always', 'adaptive', 'staged']
@@ -261,10 +331,10 @@ def plot(args):
     ax.set_xticks(x)
     ax.set_xticklabels([r['label'] for r in records], rotation=70, fontsize=7)
     ax.set_ylabel('link length / length-only link length')
-    ax.set_title('Collision-avoiding link length relative to length-only (x: invalid or gave up)')
+    ax.set_title(f'{suite.capitalize()} starts: collision-avoiding link length relative to length-only (x: invalid or gave up)')
     ax.legend(fontsize=8)
     fig.tight_layout()
-    fig.savefig(os.path.join(args.out, 'lengths.png'), dpi=120)
+    fig.savefig(os.path.join(out, 'lengths.png'), dpi=120)
 
     fig, ax = plt.subplots(figsize=(max(8, 0.45 * len(records)), 5))
     for i, v in enumerate(['never'] + avoiding):
@@ -273,10 +343,10 @@ def plot(args):
     ax.set_xticks(x)
     ax.set_xticklabels([r['label'] for r in records], rotation=70, fontsize=7)
     ax.set_ylabel('wall time (s)')
-    ax.set_title('Time per variant')
+    ax.set_title(f'Time per variant ({suite} starts)')
     ax.legend(fontsize=8)
     fig.tight_layout()
-    fig.savefig(os.path.join(args.out, 'times.png'), dpi=120)
+    fig.savefig(os.path.join(out, 'times.png'), dpi=120)
 
     # time against the number of real joints: every result, and the median per count
     counts = sorted({r['joints'] for r in records})
@@ -292,12 +362,12 @@ def plot(args):
     kinds = sorted({r.get('kind', 'tree') for r in records})
     ax.set_xlabel('real joints')
     ax.set_ylabel('wall time (s)')
-    ax.set_title(f"Time against joints ({'/'.join(kinds)}s, {len(records)})")
+    ax.set_title(f"Time against joints ({'/'.join(kinds)}s, {suite} starts, {len(records)})")
     ax.legend(fontsize=8)
     fig.tight_layout()
-    fig.savefig(os.path.join(args.out, 'timeVsJoints.png'), dpi=120)
+    fig.savefig(os.path.join(out, 'timeVsJoints.png'), dpi=120)
 
-    lines = [f"# Benchmark ({len(records)} {'/'.join(kinds)}s, {len(errors)} errors)", "",
+    lines = [f"# Benchmark, {suite} starts ({len(records)} {'/'.join(kinds)}s, {len(errors)} errors)", "",
              "| variant | valid | median length / length-only | best on | median time (s) |",
              "|---|---|---|---|---|"]
     best = {v: 0 for v in avoiding if v != 'staged'}
@@ -335,10 +405,10 @@ def plot(args):
         lines.append(f"| {r['label']} | " + " | ".join(cells) + " |")
     for r in errors:
         lines += ["", f"Error in {r['label']}:", "```", r['error'], "```"]
-    with open(os.path.join(args.out, 'summary.md'), 'w') as f:
+    with open(os.path.join(out, 'summary.md'), 'w') as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines[:4 + len(avoiding) + 1]))
-    print(f"Wrote {args.out}/lengths.png, times.png, timeVsJoints.png, summary.md")
+    print(f"Wrote {out}/lengths.png, times.png, timeVsJoints.png, summary.md")
 
 
 def main():
@@ -348,6 +418,9 @@ def main():
     parser.add_argument('--workers', type=int, default=8)
     parser.add_argument('--out', default=OUT)
     parser.add_argument('--plot', action='store_true')
+    parser.add_argument('--starts', choices=('valid', 'colliding', 'all'), default='valid',
+                        help="which seeds to run: those whose tree starts collision-free (default), those "
+                             "that start with collisions, or all")
     parser.add_argument('--round-ends', action='store_true')
     parser.add_argument('--true-distance', action='store_true')
     parser.add_argument('--joints', type=int, nargs=2, metavar=('LO', 'HI'),
