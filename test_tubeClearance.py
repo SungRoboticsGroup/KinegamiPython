@@ -32,7 +32,7 @@ from KinematicTree import *
 from LinkCSC import LinkCSC
 from dubinsGradientDescent import clearanceErrorBudget, fromPathTree, optimizeTreeLength
 from flatEndDistance import Piece, Tubes, distance, minimizeOverCenterLines, minimizeOverSurfaces
-from tubeClearance import TreeClearance, buildTreeClearance, bodyTransforms, checkedPairs
+from tubeClearance import RiskySet, TreeClearance, buildTreeClearance, bodyTransforms, checkedPairs
 from test_dubinsGradientDescent import randomTree
 
 r = 1.0
@@ -951,10 +951,54 @@ def testCutoff():
     return f"{measured} of {total} pair clearances measured over cutoffs 0, r, 3r; all identical to exact"
 
 
+def testRiskySet():
+    """evaluate(risky=...) along the states of a length-only descent (which
+    goes through collisions), with jumps back as an optimizer's rejected
+    steps make: every pair in the set is measured exactly as without it, no
+    pair outside overlaps, pairs enter and leave, and a set restored from a
+    copy continues as the original."""
+    measured = full = entered = left = 0
+    for seed, branching in ((0, 0.0), (1, 0.5), (3, 0.3)):
+        tree = randomTree(seed, 5, branching)
+        configs = randomConfigurations(tree, 3, seed=7)
+        _, run = optimizeTreeLength(tree, collisionCheck='never', configurations=configs, record=False)
+        clearance, model, _ = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True)
+        states = run.result.q_history
+        order = np.linspace(0, len(states) - 1, 30).astype(int)
+        order = [k for i, k in enumerate(order) for k in ((k, order[max(0, i - 2)], k) if i % 5 == 4 else (k,))]
+        risky = RiskySet(tree.r, (len(configs), len(clearance.pairs)))
+        overlaps = 0
+        for i, k in enumerate(order):
+            before = risky.getState()
+            some = clearance.evaluate(states[k], cutoff=2 * tree.r, risky=risky)
+            every = clearance.evaluate(states[k], cutoff=2 * tree.r)
+            inside = risky.members
+            assert np.array_equal(some.clearance[inside], every.clearance[inside])
+            assert np.array_equal(some.gradient[inside], every.gradient[inside])
+            assert np.all(np.isinf(some.clearance[~inside]))
+            assert not np.any(every.clearance[~inside] < 0), f"seed{seed}: an overlap outside the set"
+            overlaps += int((every.clearance < 0).sum())
+            measured += np.isfinite(some.clearance).sum()
+            full += np.isfinite(every.clearance).sum()
+            entered += (inside & ~before).sum()
+            left += (before & ~inside).sum()
+            if i == len(order) // 2:
+                copied = RiskySet(tree.r, before.shape)
+                copied.setState(before)
+                clearance.evaluate(states[k], risky=copied)
+                assert np.array_equal(copied.members, inside)
+                members = risky.getState()              # evaluating a state again changes nothing
+                clearance.evaluate(states[k], cutoff=2 * tree.r, risky=risky)
+                assert np.array_equal(risky.members, members)
+        assert overlaps > 0 or seed == 3, f"seed{seed}: the descent no longer collides; pick another tree"
+    assert left > 0
+    return f"{measured} of {full} clearances within 2r measured, identical; {entered} entered, {left} left"
+
+
 if __name__ == '__main__':
     import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testSurfaceDistance, testTrueDistance, testCutoff]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testSurfaceDistance, testTrueDistance, testCutoff, testRiskySet]
     failed = 0
     for test in tests:
         start = time.time()

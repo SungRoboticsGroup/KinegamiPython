@@ -24,6 +24,7 @@ ROOT = tempfile.mkdtemp(prefix='kinegami_runs_')
 os.environ['KINEGAMI_RUN_DIR'] = ROOT
 
 from dubinsGradientDescent import optimizeTreeLength
+from dubins_gd import recording
 from runRecord import DEFAULT_CHECKPOINT_EVERY, loadRun, resumeRun
 from test_dubinsGradientDescent import randomTree
 from test_tubeClearance import randomConfigurations
@@ -138,6 +139,34 @@ def testKilledSearchResumes():
     assert np.array_equal(resumed.result.q_final, run.result.q_final)
     return (f"length-only stopped after {len(short.q_history)} states, {stages['lengthOnly']}; "
             f"search state {run.search.index} again")
+
+
+def testKilledRiskySetResumes():
+    """With riskyOnly the clearances depend on the states evaluated before:
+    a collision-avoiding run cut off part way still ends exactly as the
+    uninterrupted run, its risky set restored from the checkpoint."""
+    tree = randomTree(24, 4, 0.5)
+    configurations = randomConfigurations(tree, 1, seed=7)
+    _, run = optimizeTreeLength(tree, configurations=configurations, riskyOnly=True)
+    r = run.result
+    out = []
+    for share in (0.4, 0.8):
+        copy = f"{run.record}_killed{share}"
+        shutil.copytree(run.record, copy)
+        os.remove(os.path.join(copy, 'done.json'))
+        os.remove(os.path.join(copy, 'adaptive', 'run.pkl'))
+        steps = os.path.join(copy, 'adaptive', 'steps.rec')
+        with open(steps, 'r+b') as f:
+            f.truncate(int(os.path.getsize(steps) * share) + 5)
+        state = recording.load_checkpoint(steps)['monitor']['custom']
+        assert len(state) == 1 and np.any(next(iter(state.values()))), "no risky set in the checkpoint"
+        _, resumed = resumeRun(copy)
+        s = resumed.result
+        assert np.array_equal(r.q_final, s.q_final) and r.message == s.message and r.n_iter == s.n_iter
+        assert np.array_equal(np.array(r.q_history), np.array(s.q_history))
+        assert s.resumed_from_step > 0
+        out.append(str(s.resumed_from_step))
+    return f"resumed from steps {', '.join(out)} of {len(r.alpha_history)}; identical results"
 
 
 def testOtherCallRefused():
@@ -260,7 +289,7 @@ def testPruneRuns():
 
 if __name__ == '__main__':
     tests = [testRecordContents, testRerunLoads, testKilledRunResumes, testOtherCallRefused, testNoRecord,
-             testGivenStart, testKilledSearchResumes, testLegacyRecord, testPruneRuns]
+             testGivenStart, testKilledSearchResumes, testKilledRiskySetResumes, testLegacyRecord, testPruneRuns]
     failed = 0
     for test in tests:
         start = time.time()

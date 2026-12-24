@@ -293,7 +293,8 @@ def fromPathTree(tree: KinematicTree, pathTree: PathTree, inPlace: bool = False)
 def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = None,
                         margin: float = 0.0, cutoff: Optional[float] = None,
                         spacing: Optional[float] = None, ignoreInitialOverlaps: bool = False,
-                        rootOnAxis: bool = True, flatEnds: bool = True, trueDistance: bool = False):
+                        rootOnAxis: bool = True, flatEnds: bool = True, trueDistance: bool = False,
+                        riskyOnly: bool = False):
     """The tubes' clearances (tubeClearance.py) as inequality constraints for
     dubins_gd.optimize_tree: g = clearance - margin >= 0 for every pair
     KinematicTree checks, in every configuration (default: the current one).
@@ -303,19 +304,51 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
     ignoreInitialOverlaps, pairs that overlap (clearance < 0) in the initial
     tree are left out in that configuration, as the PSO optimizer tolerates
     collisions a tree already had; otherwise the optimizer tries to separate
-    them.  flatEnds, trueDistance: see optimizeTreeLength.  Returns (inequality, clearance): the function to pass to
+    them.  flatEnds, trueDistance: see optimizeTreeLength.
+
+    riskyOnly: measure (and report) only the pairs whose bounding boxes have
+    come near enough for the tubes to overlap (tubeClearance.RiskySet, kept in
+    inequality.risky).  The function then depends on the states it was given
+    before, not on q alone: use one for one run, and riskyCheckpoint(inequality)
+    as one of the run's stopping rules, so that its checkpoints keep the set.
+
+    Returns (inequality, clearance): the function to pass to
     optimize_tree, and the TreeClearance it evaluates."""
-    from tubeClearance import buildTreeClearance            # (tubeClearance imports this module)
+    from tubeClearance import RiskySet, buildTreeClearance  # (tubeClearance imports this module)
     clearance, model, _ = buildTreeClearance(tree, configurations, spacing, rootOnAxis, flatEnds, trueDistance)
     cutoff = 2 * tree.r if cutoff is None else cutoff
     initial = clearance.evaluate()
     ignore = (initial.clearance < 0) if ignoreInitialOverlaps else np.zeros_like(initial.clearance, dtype=bool)
+    risky = RiskySet(tree.r, initial.clearance.shape) if riskyOnly else None
 
     def inequality(optimizerModel):
-        result = clearance.evaluate(optimizerModel.get_q(), cutoff=margin + cutoff)
+        result = clearance.evaluate(optimizerModel.get_q(), cutoff=margin + cutoff, risky=risky)
         rows = np.isfinite(result.clearance) & ~ignore
         return result.clearance[rows] - margin, result.gradient[rows]
+    inequality.risky = risky
     return inequality, clearance
+
+
+class _RiskyCheckpoint:
+    """A Custom stopping rule's checker that never stops the run: it puts a
+    risky set in the run's checkpoints."""
+
+    def __init__(self, risky):
+        self.risky = risky
+
+    def __call__(self, state):
+        return None
+
+    def get_state(self):
+        return self.risky.getState()
+
+    def set_state(self, state):
+        self.risky.setState(state)
+
+
+def riskyCheckpoint(inequality) -> Custom:
+    """The stopping rule that checkpoints inequality.risky (see clearanceInequality)."""
+    return Custom(lambda: _RiskyCheckpoint(inequality.risky), name='riskySet')
 
 
 @dataclass
@@ -713,7 +746,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                        cutoff: Optional[float] = None, spacing: Optional[float] = None,
                        ignoreInitialOverlaps: bool = False, verifyFinal: Optional[bool] = None,
                        flatEnds: bool = True, trueDistance: bool = False, record=True, checkpointEvery: Optional[int] = None,
-                       avoidStopping: Optional[tuple] = None, **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
+                       avoidStopping: Optional[tuple] = None, riskyOnly: bool = False,
+                       **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
     every joint on its axis of motion and, unless collisionCheck='never',
@@ -798,6 +832,12 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     KinematicTree.collision's exemption for them does
     (tubeClearance.TreeClearance).
 
+    riskyOnly (default False): the collision-avoiding runs measure only the
+    pairs whose bounding boxes have come near enough for the tubes to overlap,
+    instead of every pair within the cutoff (clearanceInequality).  A step
+    sees a pair only once it is in that set; one that enters already
+    overlapping by more than max_inequality_violation has the step halved.
+
     verifyFinal (default: True unless collisionCheck='never'): run
     KinematicTree's own detectCollisions once on the result in every
     configuration (about 0.2-0.4 s each), as an independent check; the
@@ -835,6 +875,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     # options added since records exist: in the record only if set, so that
     # earlier records still match their call
     added = {} if avoidStopping is None else dict(avoidStopping=tuple(avoidStopping))
+    if riskyOnly:
+        added['riskyOnly'] = True
     if record:
         from runRecord import Recorder, newRecordDirectory
         recorder = Recorder(newRecordDirectory() if record is True else record, checkpointEvery)
@@ -883,13 +925,23 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
         runClearance = clearance                    # the clearance the returned run optimized against
         inequalityTol = optimizeKwargs.get('inequality_tol', 1e-4)
         constrained = dict(optimizeKwargs)
-        constrained['inequality'] = inequality
         constrained.setdefault('max_inequality_violation', DEFAULT_MAX_VIOLATION_RADII * tree.r)
         giveUp = (FeasibleWithin(DEFAULT_FEASIBLE_WITHIN),)
         constrained.setdefault('stopping', DEFAULT_STOPPING + giveUp)
         if avoidStopping is not None:
             constrained['stopping'] = tuple(avoidStopping) + (
                 () if any(isinstance(rule, FeasibleWithin) for rule in avoidStopping) else giveUp)
+
+        def avoiding(inequality, startTree, stageClearance):
+            """The collision-avoiding run's arguments; with riskyOnly, with an
+            inequality (and set) of its own."""
+            if not riskyOnly:
+                return {**constrained, 'inequality': inequality}, clearanceOptions, stageClearance
+            own, ownClearance = clearanceInequality(startTree, configurations, margin, cutoff, spacing,
+                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds, trueDistance, True)
+            return ({**constrained, 'inequality': own,
+                     'stopping': tuple(constrained['stopping']) + (riskyCheckpoint(own),)},
+                    {**clearanceOptions, 'riskyOnly': True}, ownClearance)
         attempts = []                               # (strategy, message, link length) of each run
         run = None
         if collisionCheck != 'always':
@@ -915,10 +967,10 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                 shortInequality, shortClearance = clearanceInequality(shortTree, configurations, margin, cutoff,
                                                                       spacing, ignoreInitialOverlaps, rootOnAxis,
                                                                       flatEnds, trueDistance)
-                run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis),
-                               {**constrained, 'inequality': shortInequality}, clearanceOptions=clearanceOptions)
+                kwargs, options, runClearance = avoiding(shortInequality, shortTree, shortClearance)
+                run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis), kwargs,
+                               clearanceOptions=options)
                 attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))
-                runClearance = shortClearance
                 if not run.result.converged:
                     run, runClearance = None, clearance  # gave up: fall back to the adaptive search
             if run is None:
@@ -928,11 +980,13 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                                                  clearance, checkEvery, schedule=schedule,
                                                  constraintTol=optimizeKwargs.get('constraint_tol', 1e-4))
                 if searchInfo.index is not None:
-                    run = runStage(stageName(searched), tree, pathTree, constrained, q_initial=searchInfo.q,
-                                   clearanceOptions=clearanceOptions)
+                    kwargs, options, runClearance = avoiding(inequality, tree, clearance)
+                    run = runStage(stageName(searched), tree, pathTree, kwargs, q_initial=searchInfo.q,
+                                   clearanceOptions=options)
                     attempts.append((stageName(searched), run.result.message, run.tree_after.edge_length()))
         if run is None:                             # from the tree as given
-            run = runStage('always', tree, pathTree, constrained, clearanceOptions=clearanceOptions)
+            kwargs, options, runClearance = avoiding(inequality, tree, clearance)
+            run = runStage('always', tree, pathTree, kwargs, clearanceOptions=options)
             attempts.append(('always', run.result.message, run.tree_after.edge_length()))
         run.strategy = attempts[-1][0]
         run.attempts = attempts

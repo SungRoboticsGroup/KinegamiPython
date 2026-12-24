@@ -1178,6 +1178,46 @@ runs' own rules stop every replay where its run stopped).  'adaptive':
   seed251, chain301, chain326, chain304; 'always': seed251 and 6 chains).
   Their results are valid, but shorter ones were in reach.
 
+## Fewer pairs evaluated: smaller cutoff or a risky set (`adaptiveSpeedStudy.py`, 2026-12-24)
+Two ways to measure fewer (configuration, pair)s in the collision-avoiding
+runs, both options that are off by default:
+- `cutoff` (existing, default 2r): pairs farther apart are not reported.
+- `riskyOnly=True` (new; `tubeClearance.RiskySet`, the user's idea): only
+  pairs whose bounding boxes have come near enough for the tubes to overlap
+  are measured.  A pair enters when the boxes of its center lines are at most
+  the sum of the radii (+ 0.01 r, for the sampling) apart and leaves once they
+  are 0.5 r farther.  So no pair outside the set can overlap, at any state
+  evaluated.  The set depends on the states seen before: every run has a
+  `clearanceInequality` of its own, and `riskyCheckpoint` (a Custom rule that
+  never stops) keeps the set in the checkpoints, so a resumed run is the same
+  bit for bit (testKilledRiskySetResumes).
+
+Runs of 'adaptive' on 10 trees (4-10 joints) and 5 chains (4-8) that start
+valid, against the default; total time, 10 workers:
+
+| | trees, time | steps | chains, time | steps |
+|---|---|---|---|---|
+| cutoff 1r | 0.79 | 1.00 | 0.80 | 1.00 |
+| cutoff 0.5r | 0.58 | 1.00 | 0.63 (4 chains) | 1.00 |
+| riskyOnly | 0.68 | 1.00 | 0.67 | 1.04 |
+
+- All finished runs are valid, and as long as the default's to within 0.02%,
+  except chain304 (below).
+- **No pair was ever seen too late.**  Of 56,274 (configuration, pair)s that
+  came within the cutoff or the set (all variants), none already overlapped.
+  So reverting a step when a new pair collides would never have happened.
+- The cutoff of 0.5r is faster than the risky set because it also drops pairs
+  whose boxes meet while the tubes are more than 0.5r apart; the risky set
+  has the guarantee, the cutoff only the evidence above.
+- chain304 is decided by round-off, not by the pairs: around state 533-547
+  NewGD's inner loop repairs the node error (riskyOnly: goes on to a 5.5%
+  shorter tree), stalls at ||e|| = 1.1e-4, just above `constraint_tol`
+  (default, cutoff 1r: 200 steps count as infeasible, and an old state is
+  returned), or takes a huge step (cutoff 0.5r: length 300 to 1171, with an
+  overlap of 0.32 r).  At the
+  state before that step, cutoffs 0.5r, 1r and 2r give the same outer step,
+  with no overlap after it.  See Known issues.
+
 ## Could pairs be checked lazily? (`lazyPairStudy.py`, 2026-12-24; a measurement only)
 Replays recorded states of 14 tree and 10 chain 'adaptive' runs (their
 collision-avoiding stage).  Lazy: a (configuration, pair) is measured only
@@ -1367,6 +1407,19 @@ center-line search.
 ## Known issues
 Gradient-descent integration only; Kinegami's own known issues are in
 `KNOWN_ISSUES.md`.
+- **NewGD's inner loop can stall or blow up** (2026-12-24).  The Gauss-Newton
+  repair of the node conditions sometimes stops just above `constraint_tol`
+  (||e|| from 1.1e-4 to 4e-2) and stays there; every state then counts as
+  infeasible and after 200 Patience returns the last feasible one, as
+  'converged'.  All 9 chain runs of the 2026-12-23 benchmark that ended with
+  100+ infeasible states are this (no overlap in any; chain310 'always'
+  returned 95.9 while its infeasible states went down to 52.2); the two of
+  seed251 also overlap by about 0.01 r.  On chain304 the same place gives a
+  repair, a stall or a huge step (300 to 1171), depending on round-off.
+  Likely cause, not proven: `J_F` is exactly rank-deficient there (links with
+  both turn angles 0), though it is so at states where the repair works too.
+  Candidate fix, not tried: refuse an inner step that raises the error,
+  truncate small singular values.
 - **Local minima.**  Gradient descent stops in the local minimum its start
   leads to: seed5 40.1 and seed8 64.1, where PSO reaches 21.95 and 27.03.
   Two-stage and direct runs, and two-stage from the rebuilt tree or from

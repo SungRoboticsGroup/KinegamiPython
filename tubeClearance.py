@@ -612,6 +612,41 @@ class ClearanceResult:
     pointsB: np.ndarray
 
 
+class RiskySet:
+    """The (configuration, pair)s of a TreeClearance that could be colliding,
+    kept from one evaluation to the next (evaluate(risky=...)): only these
+    are measured.  Every evaluation tests every pair's bounding boxes (of the
+    center lines, the part a window leaves): a pair enters when they are at
+    most the sum of the radii apart (plus ENTER_RADII, more than the boxes,
+    of samples, can fall short of the true arcs), without which its tubes
+    cannot overlap, and leaves once they are LEAVE_RADII radii farther apart
+    than that, so that it does not flicker.  So every pair outside the set is
+    collision-free at every state evaluated, whatever was evaluated before;
+    the history only decides which of the pairs in between are measured.
+
+    getState / setState: the set, for a checkpoint.  evaluate updates it at
+    every state it is given, an optimizer's rejected trial steps included."""
+    ENTER_RADII = 1e-2
+    LEAVE_RADII = 0.5
+
+    def __init__(self, r: float, shape: tuple):
+        self.r = r
+        self.members = np.zeros(shape, dtype=bool)
+
+    def update(self, c: int, excess: np.ndarray) -> np.ndarray:
+        """The set's pairs in configuration c, given how much farther apart
+        than the sum of its radii each pair's boxes are (inf: not measured)."""
+        now = (excess <= self.ENTER_RADII * self.r) | (self.members[c] & (excess <= self.LEAVE_RADII * self.r))
+        self.members[c] = now
+        return now
+
+    def getState(self) -> np.ndarray:
+        return self.members.copy()
+
+    def setState(self, members: np.ndarray) -> None:
+        self.members = np.array(members, dtype=bool)
+
+
 class TreeClearance:
     """Clearances of a set of object pairs over a TreeModel's state, in several
     configurations.  objects: EdgeObject / FrameObject list; pairs: (a, b)
@@ -1094,14 +1129,16 @@ class TreeClearance:
         return J
 
     def evaluate(self, q: Optional[np.ndarray] = None, cutoff: Optional[float] = None,
-                 neighbors: int = 2) -> ClearanceResult:
+                 neighbors: int = 2, risky: Optional[RiskySet] = None) -> ClearanceResult:
         """The clearances at q (default: the model's current state; given q is
         set on the model).  cutoff: if given, pairs whose clearance is more
         than this are not measured (left at inf): those whose bounding boxes
         are that far apart, or that have no samples that close (so a pair
         within about half a sample spacing of the cutoff may be left out).
         An optimizer only needs the pairs near contact.  Pairs whose window
-        leaves nothing are not measured either.
+        leaves nothing are not measured either.  risky: if given, it is
+        updated and only its pairs are measured (those within the cutoff);
+        their values are the same as without it.
 
         In three phases (a fourth with trueDistance: _trueValues, the search over
         the surfaces of the pairs near contact): the closest samples of each pair (k-d trees, one
@@ -1175,11 +1212,13 @@ class TreeClearance:
                 viewC.append(c)
                 viewK.append(pairB[p])
             candidates = np.nonzero(measured)[0]
-            if cutoff is not None:                      # bounding boxes, for all pairs at once
+            if cutoff is not None or risky is not None:     # bounding boxes, for all pairs at once
                 lo = np.array([views[v].lo for v in range(first, len(views))])
                 hi = np.array([views[v].hi for v in range(first, len(views))])
                 a_, b_ = va - first, vb - first
                 gap = np.linalg.norm(np.maximum(0, np.maximum(lo[a_] - hi[b_], lo[b_] - hi[a_])), axis=1)
+                if risky is not None:
+                    candidates = np.nonzero(risky.update(c, np.where(measured, gap - radii, np.inf)))[0]
                 candidates = candidates[gap[candidates] <= upper[candidates]]
             for p in candidates:
                 ij = closestSamples(views[va[p]], views[vb[p]], upper[p])

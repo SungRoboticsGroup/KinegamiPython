@@ -1,0 +1,300 @@
+"""Ways to make collisionCheck='adaptive' faster, on a fixed set of trees and chains.
+
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python adaptiveSpeedStudy.py \\
+        [--variants base tol ...] [--suite valid|colliding] [--cases seed206 ...] [--workers 10] [--out DIR]
+    ... adaptiveSpeedStudy.py --plot [--suite ...] [--out DIR]
+
+Variants (all optimizeTreeLength(collisionCheck='adaptive'), VARIANTS below):
+  base        as it is (projected gradient 3e-3; every pair within 2r)
+  tol         avoidStopping with projected gradient 1e-2
+  cut1, cut05 cutoff 1r and 0.5r (pairs beyond it are not reported)
+  risky       riskyOnly: only pairs whose bounding boxes meet are measured
+  riskyCut05  risky, and of those only the pairs within 0.5r reported
+  *Tol        that variant with tol's stopping rules
+  pin:X       pinStudy.optimizePinned, its last stage with X's options
+Trees and configurations are the 2026-12-23 benchmark's (current + 3 random).
+The suites are never pooled: 'valid' (starts without collisions; conclusions
+rest on it) and 'colliding'.
+
+Cases and variants run in one shuffled order, one process per run, so that all
+see the same load.  Each result is checked on the rebuilt tree
+(benchmarkCollisionAvoidance.measure).  A run stops after LIMIT seconds and is
+kept as 'timeout' with its last recorded length.  Also recorded, during the
+collision-avoiding stage: outer steps, those halved, the worst overlap at a
+recorded state, evaluations and their time, pairs measured per evaluation, and
+the pairs newly measured (finite now, not in the evaluation before) that
+already overlapped, by more and by less than max_inequality_violation, apart
+for the first evaluation after an outer step ('trial') and the others.
+
+DIR/results.jsonl gets one line per run (finished runs are skipped on a rerun);
+DIR/runs/ the run records, DIR/trees/ the results for viewConfigurations.py.
+--plot: DIR/speed_<suite>.png and a table per suite."""
+import os
+os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+os.environ.setdefault('OMP_NUM_THREADS', '1')
+import argparse, json, shutil, signal, time, traceback, warnings
+import multiprocessing
+import numpy as np
+
+OUT = 'save/overnight/2026-12-24/speed'
+LIMIT = 3600
+SUITES = dict(
+    valid=[(259, 4), (253, 5), (226, 6), (206, 7), (227, 7), (214, 8), (284, 8), (201, 9), (278, 9), (209, 10),
+           (335, 4), (336, 5), (322, 6), (328, 7), (304, 8)],
+    colliding=[(204, 5), (283, 7), (249, 8), (257, 9), (292, 9)])
+FIRST_CHAIN = 300                   # seeds from here on are the chain benchmark's
+
+
+def variants():
+    from dubins_gd.stopping import Patience, ProjectedGradient
+    tol = dict(avoidStopping=(Patience(rtol=1e-6), ProjectedGradient(1e-2)))
+    pairs = dict(base={}, cut1=dict(cutoff=1.0), cut05=dict(cutoff=0.5), risky=dict(riskyOnly=True),    # r = 1
+                 riskyCut05=dict(riskyOnly=True, cutoff=0.5))
+    return {**pairs, **{'tol' if k == 'base' else k + 'Tol': {**v, **tol} for k, v in pairs.items()}}
+
+
+NAMES = ['base', 'tol', 'cut1', 'cut05', 'risky', 'riskyCut05', 'cut1Tol', 'cut05Tol', 'riskyTol', 'riskyCut05Tol']
+NAMES += ['pin:' + v for v in NAMES]
+
+
+def labelOf(seed, joints):
+    return f"{'chain' if seed >= FIRST_CHAIN else 'seed'}{seed}_{joints}joints"
+
+
+class Timeout(Exception):
+    pass
+
+
+class Watch:
+    """Counts what the collision-avoiding stage's evaluations measure, by
+    wrapping TreeClearance.evaluate and StoppingMonitor.check in this process."""
+
+    def __init__(self, violation):
+        from dubins_gd import path_optimizer
+        from tubeClearance import TreeClearance
+        self.violation = violation
+        self.reset()
+        evaluate, check, runModel = TreeClearance.evaluate, path_optimizer.StoppingMonitor.check, path_optimizer._run_model
+        watch = self
+
+        def evaluated(clearance, *a, **k):
+            began = time.perf_counter()
+            result = evaluate(clearance, *a, **k)
+            if watch.active:
+                watch.seconds += time.perf_counter() - began
+                watch.saw(result.clearance)
+            return result
+
+        def checked(monitor, state):
+            stop = check(monitor, state)
+            watch.trial = True              # the next evaluation is the outer step's
+            return stop
+
+        def run(model, **k):
+            watch.active = k.get('inequality') is not None
+            if watch.active:
+                watch.reset()
+                watch.active = True
+            try:
+                return runModel(model, **k)
+            finally:
+                watch.active = False
+        TreeClearance.evaluate, path_optimizer.StoppingMonitor.check, path_optimizer._run_model = evaluated, checked, run
+
+    def reset(self):
+        self.active = self.trial = False
+        self.before = None
+        self.evaluations, self.seconds, self.measured, self.total, self.entered = 0, 0., 0, 0, 0
+        self.newOverlaps = dict(trialDeep=0, trialShallow=0, otherDeep=0, otherShallow=0)
+        self.trialsDeep, self.deepest = 0, 0.
+
+    def saw(self, d):
+        now = np.isfinite(d)
+        self.evaluations += 1
+        self.measured += int(now.sum())
+        self.total = d.size
+        if self.before is not None:
+            new = d[now & ~self.before]
+            self.entered += len(new)
+            if len(new):
+                deep = int((new < -self.violation).sum())
+                where = 'trial' if self.trial else 'other'
+                self.newOverlaps[where + 'Deep'] += deep
+                self.newOverlaps[where + 'Shallow'] += int(((new < -1e-4) & (new >= -self.violation)).sum())
+                self.trialsDeep += bool(deep) and self.trial
+                self.deepest = min(self.deepest, float(new.min()))
+        self.before = now
+        self.trial = False
+
+    def record(self):
+        return dict(evaluations=self.evaluations, evaluateSeconds=self.seconds, entered=self.entered,
+                    measuredShare=self.measured / max(1, self.evaluations * self.total), pairs=self.total,
+                    newOverlaps=self.newOverlaps, trialsWithDeepNew=self.trialsDeep, deepestNew=self.deepest)
+
+
+def runCase(job):
+    seed, joints, variant, suite, out, limit = job
+    warnings.simplefilter('ignore')
+    from benchmarkCollisionAvoidance import makeTree, measure
+    from dubinsGradientDescent import DEFAULT_MAX_VIOLATION_RADII, optimizeTreeLength
+    from dubins_gd import recording
+    chain = seed >= FIRST_CHAIN
+    label = labelOf(seed, joints)
+    folder = os.path.join(out, 'runs', f"{label}_{variant.replace(':', '_')}")
+    record = dict(seed=seed, label=label, joints=joints, kind='chain' if chain else 'tree', suite=suite,
+                  variant=variant, record=folder)
+    watch = Watch(DEFAULT_MAX_VIOLATION_RADII)
+
+    def expired(*_):
+        raise Timeout
+    signal.signal(signal.SIGALRM, expired)
+    try:
+        # (benchmarkCollisionAvoidance's joint ranges, which seeds and branching depend on)
+        tree, configurations = makeTree(seed, (4, 8) if chain else (4, 10), chain)
+        if os.path.isdir(folder):           # a run of this study cut off: resuming it would mistime it
+            shutil.rmtree(folder)
+        signal.alarm(limit)
+        began, cpu = time.time(), time.process_time()
+        if variant.startswith('pin:'):
+            from pinStudy import optimizePinned
+            result, run, info = optimizePinned(tree, configurations, folder, variants()[variant[4:]])
+            signal.alarm(0)
+            seconds = info.pop('seconds')
+            record.update(info, cpuSeconds=time.process_time() - cpu)
+        else:
+            result, run = optimizeTreeLength(tree, configurations=configurations, record=folder, **variants()[variant])
+            signal.alarm(0)
+            seconds = time.time() - began - run.recordingSeconds - run.verifySeconds
+            record.update(cpuSeconds=run.cpu_seconds, lengthSteps=len(run.search.lengthRun.result.q_history),
+                          searchIndex=run.search.index)
+        r = run.result
+        alphas = np.array(r.alpha_history)
+        g = np.array(r.inequality_min_history)
+        record.update(measure(result, run, configurations, seconds), strategy=run.strategy,
+                      steps=len(alphas) + 1,
+                      halvedSteps=int((alphas < alphas.max()).sum()) if len(alphas) else 0,
+                      wastedHalvings=int(np.round(np.log2(alphas.max() / alphas)).sum()) if len(alphas) else 0,
+                      worstOverlap=float(np.nanmin(g)) if len(g) else None, **watch.record())
+        trees = os.path.join(out, 'trees')
+        os.makedirs(trees, exist_ok=True)
+        with open(os.path.join(trees, f'{label}_configs.json'), 'w') as f:
+            json.dump([list(map(float, c)) for c in configurations], f)
+        result.save(os.path.join(trees, f"{label}_{variant.replace(':', '_')}.tree"), saveDir=False)
+    except Timeout:
+        record['timeout'] = limit
+        for stage in ('adaptive', 'always'):
+            steps = os.path.join(folder, stage, 'steps.rec')
+            if os.path.exists(steps):
+                h = recording.histories(steps)
+                record.update(links=float(h['path_length_history'][-1]), steps=len(h['path_length_history']),
+                              strategy=stage, gradient=float(h['grad_norm_history'][-1]))
+    except Exception:
+        signal.alarm(0)
+        record['error'] = traceback.format_exc()
+    return record
+
+
+def load(out):
+    path = os.path.join(out, 'results.jsonl')
+    return [json.loads(l) for l in open(path) if l.strip()] if os.path.exists(path) else []
+
+
+def run(args):
+    os.makedirs(args.out, exist_ok=True)
+    done = {(r['label'], r['variant']) for r in load(args.out) if 'error' not in r}
+    jobs = [(s, n, v, args.suite, args.out, args.limit) for s, n in SUITES[args.suite] for v in args.variants
+            if (labelOf(s, n), v) not in done and (not args.cases or labelOf(s, n).split('_')[0] in args.cases)]
+    np.random.default_rng(0).shuffle(jobs)
+    jobs = [(int(j[0]), int(j[1]), str(j[2]), str(j[3]), str(j[4]), int(j[5])) for j in jobs]
+    print(f'{len(jobs)} runs, {args.workers} workers', flush=True)
+    with multiprocessing.get_context('fork').Pool(args.workers, maxtasksperchild=1) as pool:
+        for r in pool.imap_unordered(runCase, jobs):
+            with open(os.path.join(args.out, 'results.jsonl'), 'a') as f:
+                f.write(json.dumps(r) + '\n')
+            print(r['label'], r['variant'], 'ERROR ' + r['error'][-300:] if 'error' in r else
+                  f"timeout at {r.get('links')}" if 'timeout' in r else
+                  f"{r['links']:.4f} {r['steps']} steps {r['seconds']:.0f} s {r['message'][:60]}", flush=True)
+
+
+def valid(r):
+    return ('error' not in r and 'timeout' not in r and r['converged'] and sum(r['collisions']) == 0
+            and r['condition'] < 1e-4 and r['minFlatClearance'] > -6e-4)
+
+
+def report(args):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    R = {(r['label'], r['variant']): r for r in load(args.out) if r['suite'] == args.suite and 'error' not in r}
+    labels = [l for l in (labelOf(*c) for c in SUITES[args.suite]) if (l, args.baseline) in R]
+    names = [v for v in args.variants if any((l, v) in R for l in labels)]
+    print(f'# {args.suite} starts; ratios to {args.baseline}')
+    for kind in ('seed', 'chain'):
+        group = [l for l in labels if l.startswith(kind)]
+        if not group:
+            continue
+        print(f"\n{'trees' if kind == 'seed' else 'chains'} ({len(group)})\n"
+              '| variant | valid | time, total | time, median | steps, total | s/step, median | longer >0.1% / >1% | shorter >0.1% / >1% '
+              '| halved steps | worst overlap | measured | new pairs overlapping (trial >0.01r, <0.01r) of entered |\n|' + '---|' * 12)
+        for v in names:
+            P = [(R[l, args.baseline], R[l, v]) for l in group if (l, v) in R]
+            ok = [(a, b) for a, b in P if 'timeout' not in a and 'timeout' not in b]
+            if not ok:
+                continue
+            col = lambda f: np.array([f(b) / f(a) for a, b in ok])
+            total = lambda f: sum(f(b) for _, b in ok) / sum(f(a) for a, _ in ok)
+            sec, steps, length = (lambda r: r['seconds']), (lambda r: r['steps']), (lambda r: r['links'])
+            d = col(length) - 1
+            print(f"| {v} | {sum(valid(b) for _, b in P)}/{len(P)} | {total(sec):.2f} | {np.median(col(sec)):.2f} | {total(steps):.2f} | "
+                  f"{np.median(col(lambda r: r['seconds'] / r['steps'])):.2f} | {(d > 1e-3).sum()} / {(d > 1e-2).sum()} | {(d < -1e-3).sum()} / {(d < -1e-2).sum()} | "
+                  f"{sum(b['halvedSteps'] for _, b in ok)} | {min(b['worstOverlap'] or 0 for _, b in ok):.3f} | "
+                  f"{np.median([b['measuredShare'] for _, b in ok]):.1%} | {sum(b['newOverlaps']['trialDeep'] for _, b in ok)}, "
+                  f"{sum(b['newOverlaps']['trialShallow'] for _, b in ok)} of {sum(b['entered'] for _, b in ok)} |")
+    print('\nper case: length change, time ratio, steps (* invalid, T timeout)')
+    print('| case | ' + ' | '.join(names) + ' |\n|' + '---|' * (len(names) + 1))
+    for l in labels:
+        a, cells = R[l, args.baseline], []
+        for v in names:
+            b = R.get((l, v))
+            cells.append('' if b is None else f"T {b.get('links', np.nan):.2f}" if 'timeout' in b else
+                         f"{b['links']:.3f} ({b['seconds']:.0f} s, {b['steps']})" + ('' if valid(b) else ' *') if v == args.baseline or 'timeout' in a else
+                         f"{b['links'] / a['links'] - 1:+.2%}, {b['seconds'] / a['seconds']:.2f}x, {b['steps']}" + ('' if valid(b) else ' *'))
+        print(f'| {l} | ' + ' | '.join(cells) + ' |')
+
+    fig, axes = plt.subplots(3, 1, figsize=(max(9, .8 * len(labels)), 10), sharex=True)
+    for i, v in enumerate(names):
+        for ax, f, name in ((axes[0], lambda a, b: b['seconds'] / a['seconds'], 'time'), (axes[1], lambda a, b: b['steps'] / a['steps'], 'steps'),
+                            (axes[2], lambda a, b: 100 * (b['links'] / a['links'] - 1), 'length change (%)')):
+            for good, marker in ((True, 'o'), (False, 'x')):
+                pts = [(x + (i - (len(names) - 1) / 2) * .8 / len(names), f(R[l, args.baseline], R[l, v])) for x, l in enumerate(labels)
+                       if (l, v) in R and valid(R[l, v]) == good and 'timeout' not in R[l, v] and 'timeout' not in R[l, args.baseline]]
+                if pts:
+                    ax.plot(*zip(*pts), marker, color=f'C{i}', ms=5, label=v if good else None)
+            ax.set_ylabel(name + ('' if '%' in name else f' / {args.baseline}'))
+    for ax in axes:
+        for x in range(1, len(labels)):
+            ax.axvline(x - .5, color='0.9', lw=.8)
+    axes[0].axhline(1, color='0.6', ls=':'), axes[1].axhline(1, color='0.6', ls=':')
+    axes[2].set_yscale('symlog', linthresh=.1)
+    axes[2].axhline(0, color='0.6', ls=':')
+    axes[0].legend(fontsize=8, ncol=4)
+    axes[2].set_xticks(range(len(labels)), labels, rotation=60, fontsize=8, ha='right')
+    axes[0].set_title(f"'adaptive' variants, {args.suite} starts (x: invalid or not converged)")
+    fig.tight_layout()
+    path = os.path.join(args.out, f'speed_{args.suite}.png')
+    fig.savefig(path, dpi=130)
+    print(f'\nWrote {path}')
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--variants', nargs='+', default=NAMES, choices=NAMES)
+    p.add_argument('--suite', choices=list(SUITES), default='valid')
+    p.add_argument('--cases', nargs='+', help='only these (seed206 chain335 ...)')
+    p.add_argument('--baseline', default='base')
+    p.add_argument('--workers', type=int, default=10)
+    p.add_argument('--limit', type=int, default=LIMIT, help='seconds per run')
+    p.add_argument('--out', default=OUT)
+    p.add_argument('--plot', action='store_true')
+    args = p.parse_args()
+    report(args) if args.plot else run(args)
