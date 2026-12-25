@@ -352,17 +352,7 @@ class KinematicTree(Generic[F]):
                 if np.dot(newJoint.pathDirection(), outwardDirection) < 0:
                     newJoint.reversePathDirection()
             else: # make xhat point as forward as possible
-                # (about the joint's own z, as the rotation is then applied.  Until
-                # 2026-12-25 this turned xhat about the global z, which could leave
-                # it pointing backward: the next link then turned by pi or more, or
-                # ran back into the tree.)
-                def newXhat(angleToRotateAboutZ):
-                    return (newJoint.Pose @ SE3.Rz(angleToRotateAboutZ)).R[:,0]
-                def objective(angleToRotateAboutZ):
-                    return -np.dot(newXhat(angleToRotateAboutZ), endPlane.nhat)
-                result = minimize(objective, 0)
-                # xhat = newXhat(result.x[0])
-                newJoint.applyTransformationToPose(SE3.Rz(result.x[0]))
+                newJoint.pointXhatToward(endPlane.nhat)
 
 
 

@@ -57,6 +57,40 @@ def testNeutralIsValid(more):
     print(f"testNeutralIsValid: {len(seeds)} trees")
 
 
+def testPointXhatToward():
+    """The closed form is the best of all angles about the joint's axis, from any
+    start (exactly backward included), and keeps position and axis."""
+    from spatialmath import SE3
+    from KinematicTree import KinematicTree, TransverseRevolute, Plane
+    np.random.seed(0)
+    angles = np.linspace(0, 2 * np.pi, 3601)
+    turns = np.stack([np.cos(angles), np.sin(angles), 0 * angles])
+    for trial in range(300):
+        joint = TransverseRevolute(r=1., Pose=SE3.Rand(), minAngle=-1, maxAngle=1)
+        nhat = np.random.normal(size=3)
+        nhat /= np.linalg.norm(nhat)
+        if trial % 3 == 0:                          # xhat as far backward as it goes
+            joint.pointXhatToward(-nhat)
+        before = joint.Pose
+        joint.pointXhatToward(nhat)
+        best = (nhat @ before.R @ turns).max()      # (of angles 0.1 degrees apart)
+        assert best - 1e-12 <= joint.Pose.R[:, 0] @ nhat <= best + 1e-6
+        assert np.allclose(joint.Pose.t, before.t) and np.allclose(joint.Pose.R[:, 2], before.R[:, 2])
+        assert np.isclose(np.linalg.det(joint.Pose.R), 1)
+    before = joint.Pose
+    joint.pointXhatToward(before.R[:, 2])           # along the axis: nothing to choose
+    assert np.allclose(joint.Pose.A, before.A)
+    # through addJoint, with xhat exactly backward (where a search has no gradient to follow)
+    tree = KinematicTree(TransverseRevolute(r=1., Pose=SE3(), minAngle=-1, maxAngle=1))
+    joint = TransverseRevolute(r=1., Pose=SE3(12, 0, 0) @ SE3.Rz(np.pi), minAngle=-1, maxAngle=1)
+    tree.addJoint(0, joint, relative=False, fixedPosition=True, fixedOrientation=False, safe=False,
+                  endPlane=Plane(np.array([5., 0, 0]), np.array([1., 0, 0])))
+    xhat = tree.Joints[-1].Pose.R[:, 0]
+    assert np.allclose(xhat, [1, 0, 0]), f"xhat {xhat}"
+    print("testPointXhatToward: 300 joints, and addJoint from exactly backward")
+
+
 if __name__ == '__main__':
+    testPointXhatToward()
     testNeutralIsValid(int(sys.argv[1]) if len(sys.argv) > 1 else 25)
     print("All tests passed")

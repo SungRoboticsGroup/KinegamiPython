@@ -56,13 +56,7 @@ class JointSpecificationTree:
 def orientJoint(joint : Joint, planeNormal : np.ndarray):
     if np.dot(joint.Pose.R[:,2], planeNormal) < 0:
         joint.reverseZhat()
-    def newXhat(angleToRotateAboutZ):
-        return (joint.Pose @ SE3.Rz(angleToRotateAboutZ)).R[:,0]
-    def objective(angleToRotateAboutZ):
-        return np.arccos(np.dot(newXhat(angleToRotateAboutZ), planeNormal))
-    result = minimize(objective, 0, method='Nelder-Mead')
-    xhatSolution = newXhat(result.x[0])
-    joint.setXhatAboutZhat(xhatSolution)
+    joint.pointXhatToward(planeNormal)
     assert(np.dot(joint.Pose.R[:,0], planeNormal) >= -1e-6)
     assert(np.dot(joint.Pose.R[:,2], planeNormal) >= -1e-6)
 

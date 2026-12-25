@@ -222,6 +222,13 @@ class Joint(ABC):
         self.proximalDubins = self.ProximalDubinsFrame()
         self.distalDubins = self.DistalDubinsFrame()
 
+    def pointXhatToward(self, direction):
+        # Turn the joint about its own z so that xhat . direction is as large as possible: xhat along the
+        # part of direction perpendicular to z. If direction is along z every xhat is as good, so it stays.
+        x, y = dot(self.Pose.R[:,0], direction), dot(self.Pose.R[:,1], direction)
+        if np.hypot(x, y) > 1e-9 * norm(direction):
+            self.applyTransformationToPose(SE3.Rz(np.arctan2(y, x)))
+
     def addToPlot(self, ax, xColor=xColorDefault, yColor=yColorDefault, zColor=zColorDefault, 
              proximalColor='c', centerColor='m', distalColor='y',
              sphereColor=sphereColorDefault, showSphere=False, 

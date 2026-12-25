@@ -1649,6 +1649,11 @@ center-line search.
   about the joint's own.  Of 170 random trees, seed406 could not be built (a link
   turning 189 degrees) and seeds 230, 243, 249 and 418 collided in neutral; now all
   are built and none does (`test_wafrConstruction.py`).
+  - Both searches (`orientJoint`, `addJoint`) are now the closed form
+    `Joint.pointXhatToward`: xhat along the part of nhat perpendicular to z.  Same 170
+    trees to the searches' own tolerance (xhat 3e-5, positions 4e-4 r, lengths 5e-7).  A
+    search from an xhat exactly backward stayed there; that could only happen to direct
+    callers of `addJoint`.
   - Origin: the implementation, not the paper.  The paper's ForwardOrientation maximizes
     xhat . nhat, which `orientJoint` does; `addJoint` then searched again, wrongly.  That
     code dates from May 2024, before the WAFR submission, so the published
