@@ -1202,14 +1202,20 @@ pooled with the valid starts above, and not covered by "valid in, valid out".
 - `allSpots` costs 1.18x per evaluation on the first states and 1.25x over the
   runs (median; at most 1.42x), not the 1.6x seen on one start before.
 
-## Can a tube pass through another within a step? (`passThroughStudy.py`, 2026-12-25; a measurement only)
+## Can a tube pass through another within a step? (`noPassThrough`, `passThroughStudy.py`, 2026-12-25)
 `keepValid` checks states, not the way between them.  For two parts of radius r to
 change sides unseen they must move at least 4r relative to each other in one step.
 Over the collision-avoiding steps of the 'adaptive' runs above (straight line in q,
 motion bounded by the parts' samples), the largest is 0.97 r in 99,791 steps on the
 benchmark and 1.03 r in 44,793 on the fresh cases.  So it happened in none of them.
-A rule refusing steps of 4r or more would exclude it always and would have changed
-nothing here.  Not added.
+
+`noPassThrough=True` (default False, the user is undecided; needs `keepValid` and
+'adaptive' or 'always') refuses and halves collision-avoiding steps that could move two
+parts 3.99r or more relative to each other.  It would have refused none of those.
+- It guarantees that no tube passes through another between two states of the
+  collision-avoiding run, in the configurations given.
+- It does not guarantee the local minimum that a perfectly smooth descent would reach:
+  much shorter steps can also cross into another basin.
 
 ## A looser gradient tolerance (`toleranceStudy.py`, 2026-12-24)
 **Now the default: 5e-3** (`DEFAULT_AVOID_STOPPING`, the user's choice; 3e-3
@@ -1295,7 +1301,7 @@ The guarantee rests on these checks, not on the inner loop working:
 `testKeepValidFaultyRepair` replaces 30% of its steps by random ones, and
 `testKeepValidFallback` makes the final check fail.  It is for the
 configurations given and `detectCollisions`' own tolerance, not for
-configurations in between or the states a step passes over.  Records made
+configurations in between or the states a step passes over (`noPassThrough`, below).  Records made
 before have no `keepValid` and rerun without it.
 
 Whole runs with and without it and the inner-loop fix (`keepValidStudy.py`,
@@ -1806,9 +1812,9 @@ In the order planned:
 10. **Guaranteed validity**: done (user, 2026-12-24: the construction gives a
    valid tree, and the descent should keep that, however rarely it matters);
    see "Valid in, valid out".  Not covered: configurations between those
-   given, and passing through between two valid states: no step came near the 4r it
-   takes, and a limit there would exclude it ("Can a tube pass through another within a
-   step?").
+   given, and, unless `noPassThrough` is given, passing through between two valid
+   states ("Can a tube pass through another within a step?").  Open: whether
+   `noPassThrough` should be the default (user, 2026-12-25).
 11. **Repairing contacts together** in NewGD's inner loop: done ("Known issues").
 12. **Before PSO:** the two faults of 2026-12-25 ("Known issues"), opposed contacts and
    the least-squares crash: fixed.

@@ -417,6 +417,41 @@ def testKeepValidExceptions():
     return f"start {tree.totalLength():.2f}; " + ', '.join(out)
 
 
+def testNoPassThrough():
+    """noPassThrough changes nothing where no step comes near its limit, and
+    keeps every step under it where one would."""
+    tree = randomTree(7, 4, 0.0)
+    configurations = randomConfigurations(tree, 1, seed=7)
+    limit = dubinsGradientDescent.PASS_THROUGH_RADII
+
+    def largest(run):
+        _, clearance = clearanceInequality(tree, configurations)
+        pairs = np.array(clearance.pairs)
+        states = [clearance.samplePoints(q, byObject=True) for q in run.result.q_history[:len(run.result.alpha_history) + 1]]
+        return max(np.linalg.norm(b[i] - a[i], axis=1).max() + np.linalg.norm(b[j] - a[j], axis=1).max()
+                   for A, B in zip(states, states[1:]) for a, b in zip(A, B) for i, j in pairs)
+    kwargs = dict(collisionCheck='always', configurations=configurations, record=False)
+    _, free = optimizeTreeLength(tree, **kwargs)
+    _, same = optimizeTreeLength(tree, noPassThrough=True, **kwargs)
+    assert np.array_equal(free.result.q_final, same.result.q_final)
+    moved = largest(free)
+    try:
+        dubinsGradientDescent.PASS_THROUGH_RADII = moved / 2
+        result, run = optimizeTreeLength(tree, noPassThrough=True, **kwargs)
+        assert largest(run) < moved / 2 and run.result.n_rejected > 0
+        valid(result, tree, run, configurations)
+    finally:
+        dubinsGradientDescent.PASS_THROUGH_RADII = limit
+    for wrong in (dict(collisionCheck='staged'), dict(collisionCheck='always', keepValid=False)):
+        try:
+            optimizeTreeLength(tree, noPassThrough=True, configurations=configurations, record=False, **wrong)
+        except ValueError:
+            continue
+        raise AssertionError(f"noPassThrough was accepted with {wrong}")
+    return (f"largest motion {moved:.2f} r ({limit} r allowed); limited to half: {run.result.n_rejected} steps refused, "
+            f"length {result.totalLength():.2f} instead of {fromPathTree(tree, free.tree_after).totalLength():.2f}")
+
+
 def testUnrepairableStartGivesUp():
     """From a length-only result with tubes through each other (clearance
     -1.5 r), no state becomes feasible: the run gives up (after

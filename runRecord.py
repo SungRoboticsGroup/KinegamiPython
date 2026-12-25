@@ -205,7 +205,9 @@ class Recorder:
         arguments besides the tree, None without collision avoidance) let
         loadRun rebuild the model and clearance."""
         folder = os.path.join(self.directory, name)
-        spec = {k: v for k, v in kwargs.items() if k != 'inequality'}
+        spec = {k: v for k, v in kwargs.items() if k not in ('inequality', 'accept_step')}
+        if 'accept_step' in kwargs:                 # (a function too; optimizeTreeLength's noPassThrough)
+            spec['noPassThrough'] = True
         if 'stopping' in spec:      # a caller's Custom rule (a closure) is kept by its label
             spec['stopping'] = tuple(('Custom', r.name) if isinstance(r, Custom) else r for r in spec['stopping'])
         fingerprint = _fingerprint({'pathTree': _treeKey(pathTree), 'kwargs': spec,
