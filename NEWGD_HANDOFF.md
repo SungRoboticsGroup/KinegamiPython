@@ -1230,6 +1230,25 @@ runs' own rules stop every replay where its run stopped).  'adaptive':
   seed251, chain301, chain326, chain304; 'always': seed251 and 6 chains).
   Their results are valid, but shorter ones were in reach.
 
+**On the current defaults** (2026-12-25; 113 benchmark and 60 fresh valid starts,
+'adaptive', see "The whole benchmark on the current defaults").  Looser, replayed with
+`toleranceStudy.py --folders`: steps, and the largest loss of length:
+
+| gradient | 73 trees | 40 chains | 40 fresh trees | 20 fresh chains |
+|---|---|---|---|---|
+| 7e-3 | 0.89, 1.6% | 0.82, 0.15% | 0.94, **140%** | 0.72, 0.05% |
+| 1e-2 | 0.84, 1.6% | 0.59, 0.18% | 0.91, 140% | 0.54, 0.16% |
+| 2e-2 | 0.74, 14.8% | 0.37, 0.72% | 0.80, 140% | 0.34, 0.50% |
+
+- The 140% is seed422: on a saddle its gradient falls to about 5.7e-3, and then the
+  length more than halves.  So the risk of a loose tolerance is not only a few %.
+- Tighter, rerun (variant `spotsTol3`): on the 60 fresh cases 3e-3 gives at most 0.14%
+  (chain514) and takes 1.05x the steps on trees, 2.2x on chains (chain514 alone
+  21,449 instead of 3608).  On the benchmark it gains 2.6% on seed218 and at most
+  0.2% elsewhere.
+- So 5e-3 costs little on 173 cases, but passed two saddles narrowly (seed422, and
+  seed206 at about 5.4e-3).  Do not loosen it without a saddle check.
+
 ## Valid in, valid out (`keepValid`, 2026-12-24)
 `optimizeTreeLength(keepValid=True)`, the default (not for 'never'): if the tree
 given passes `detectCollisions` in the configurations given, so does the
@@ -1728,8 +1747,9 @@ In the order planned:
    have caught the one pass-through found (seed283).
 
 8. **Watch the gradient tolerance** (user, 2026-12-24: 5e-3 for now, keep an
-   eye on it).  Which saddles it stops at rests on one benchmark: replay the
-   tolerances (`toleranceStudy.py`) on every new one.  Ideas: a tolerance
+   eye on it).  On 173 cases the largest loss is 2.6%, but two saddles were passed
+   narrowly, one worth 140% ("A looser gradient tolerance"): replay the
+   tolerances (`toleranceStudy.py`) on every new benchmark.  Ideas: a tolerance
    relative to the length or the number of links; before stopping, a check that
    the state is not a saddle (a small perturbation, or a few more steps while
    the gradient is not falling).

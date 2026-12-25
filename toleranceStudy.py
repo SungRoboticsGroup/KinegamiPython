@@ -1,6 +1,6 @@
 """How early could the collision-avoiding stage stop, and what would that cost?
 
-    .venv/bin/python toleranceStudy.py [--out save/toleranceStudy]
+    .venv/bin/python toleranceStudy.py [--out save/toleranceStudy] [--folders DIR ...]
 
 Replays looser stopping rules on the recorded 'always' and 'adaptive' runs of
 the 2026-12-23 benchmark, without rerunning anything: up to the state where a
@@ -17,6 +17,11 @@ trees that start colliding, and chains are separate suites.  Runs that did
 not converge are left out (counted).  twoStage's second stage is also recorded
 as 'always'; results.jsonl names each variant's record, so it is not mixed in.
 
+--folders: replay adaptiveSpeedStudy.py runs instead (each DIR's
+results.jsonl), made with the later default ProjectedGradient(5e-3)
+(TOLERANCES_LATER); 'returns above' counts the runs whose gradient rose above
+the tolerance again after first meeting it (a saddle or a slow stretch).
+
 Output: results.json, tolerance.png (steps kept and length lost per rule),
 worst.png (length and gradient during the runs that lose the most, and the
 runs that never finished)."""
@@ -26,6 +31,8 @@ import numpy as np
 
 B = 'save/overnight/2026-12-23'
 TOLERANCES = (3e-3, 5e-3, 1e-2, 2e-2, 3e-2)
+TOLERANCES_LATER = (5e-3, 7e-3, 1e-2, 2e-2)
+NOW = 3e-3                              # the runs' own tolerance
 RTOLS = (1e-6, 1e-5, 1e-4)
 SUITES = ('trees, valid starts', 'trees, colliding starts', 'chains')
 
@@ -58,18 +65,20 @@ def stop(L, g, feasible, tol, rtol, steps=200):
 
 def rules():
     return ([(f'grad {t:g}', t, 1e-6) for t in TOLERANCES] +
-            [(f'patience {r:g}', 3e-3, r) for r in RTOLS[1:]])
+            [(f'patience {r:g}', NOW, r) for r in RTOLS[1:]])
 
 
 def study(job):
     suite, label, variant, folder = job
     L, g, f = histories(folder)
-    n, length = stop(L, g, f, 3e-3, 1e-6)
+    n, length = stop(L, g, f, NOW, 1e-6)
     out = dict(suite=suite, label=label, variant=variant, folder=folder, states=len(L), length=length, stops={},
                exact=n == len(L), endsInfeasible=int(np.argmax(f[::-1])) if f.any() else len(f))
     for name, tol, rtol in rules():
         k, l = stop(L, g, f, tol, rtol)
         out['stops'][name] = (k, l / length - 1)
+    met = {tol: np.nonzero(f & (g <= tol))[0] for tol in TOLERANCES}
+    out['returns'] = {f'grad {tol:g}': bool(len(k) and (g[k[0]:] > 2 * tol).any()) for tol, k in met.items()}
     return out
 
 
@@ -90,6 +99,21 @@ def jobs():
     return out, skipped
 
 
+def laterJobs(folders):
+    from adaptiveSpeedStudy import COLLIDING, isChain
+    out, skipped = [], []
+    for r in (json.loads(l) for f in folders for l in open(f + '/results.jsonl')):
+        if 'error' in r:
+            continue
+        suite = SUITES[2 if isChain(r['seed']) else int(r['seed'] in COLLIDING)]
+        variant = 'always' if r['variant'].startswith('always') else 'adaptive' if r['variant'] == 'spots' else r['variant']
+        if 'timeout' in r or not r['converged']:
+            skipped.append((suite, r['label'], variant))
+        else:
+            out.append((suite, r['label'], variant, f"{r['record']}/{r['strategy']}"))
+    return out, skipped
+
+
 def unfinished():
     seeds = {12: 'seed202', 17: 'seed215', 18: 'seed265'}       # by joint count, waypoints included
     out = []
@@ -105,6 +129,8 @@ def report(R, skipped):
     for suite in SUITES:
         for variant in ('always', 'adaptive'):
             S = [r for r in R if r['suite'] == suite and r['variant'] == variant]
+            if not S:
+                continue
             print(f'== {suite}, {variant}: {len(S)} runs '
                   f'({sum(s[0] == suite and s[2] == variant for s in skipped)} not converged, left out)')
             n = np.array([r['states'] for r in S])
@@ -116,10 +142,11 @@ def report(R, skipped):
                 w = int(np.argmax(d))
                 print(f'  {name:15s} steps {k.sum() / n.sum():.2f} in total, {np.median(k / n):.2f} per run (median); '
                       f'longer by median {np.median(d):.3%}, 90% {np.percentile(d, 90):.3%}, max {d[w]:.2%} '
-                      f"({S[w]['label']}); > 0.1%: {(d > 1e-3).sum()}, > 1%: {(d > 1e-2).sum()}")
+                      f"({S[w]['label']}); > 0.1%: {(d > 1e-3).sum()}, > 1%: {(d > 1e-2).sum()}"
+                      + (f"; returns above: {sum(r['returns'][name] for r in S)}" if name in S[0]['returns'] else ''))
 
 
-def plots(R, out):
+def plots(R, out, stopped):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -129,6 +156,8 @@ def plots(R, out):
         for i, name in enumerate(names):
             for variant, dx, color in (('always', -.18, 'C1'), ('adaptive', .18, 'C2')):
                 S = [r for r in R if r['suite'] == suite and r['variant'] == variant]
+                if not S:
+                    continue
                 k = np.array([r['stops'][name][0] / r['states'] for r in S])
                 d = np.array([r['stops'][name][1] for r in S])
                 x = i + dx + np.linspace(-.12, .12, len(S))
@@ -144,19 +173,19 @@ def plots(R, out):
     axes[0, 0].set_ylabel('steps kept (black: total)')
     axes[1, 0].set_ylabel('longer than now (%), at least 1e-4')
     axes[0, 0].legend(fontsize=8)
-    fig.suptitle('Looser stopping rules replayed on recorded runs (now: grad 0.003, patience 1e-6)')
+    fig.suptitle(f'Looser stopping rules replayed on recorded runs (now: grad {NOW:g}, patience 1e-6)')
     fig.tight_layout()
     fig.savefig(f'{out}/tolerance.png', dpi=130)
     plt.close(fig)
 
     worst = sorted((r for r in R if r['suite'] != SUITES[1]), key=lambda r: -r['stops']['grad 0.01'][1])[:3]
-    show = [(f"{r['label']} {r['variant']}", r['folder']) for r in worst] + unfinished()
+    show = [(f"{r['label']} {r['variant']}", r['folder']) for r in worst] + stopped
     fig, axes = plt.subplots(2, len(show), figsize=(3.6 * len(show), 6.5), sharex='col', squeeze=False)
     for ax, (label, folder) in zip(axes.T, show):
         L, g, f = histories(folder)
         ax[0].semilogy(np.where(f, L / L[f].min() - 1 + 1e-6, np.nan))
         ax[1].semilogy(g, lw=.6)
-        for tol, color in ((3e-3, 'k'), (5e-3, 'C1'), (1e-2, 'C2')):
+        for tol, color in zip(TOLERANCES, ('k', 'C1', 'C2')):
             k = stop(L, g, f, tol, 1e-6)[0] - 1
             ax[1].axhline(tol, color=color, lw=.7, ls=':')
             for a in ax:
@@ -175,17 +204,21 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--out', default='save/toleranceStudy')
     p.add_argument('--workers', type=int, default=10)
+    p.add_argument('--folders', nargs='+', help="adaptiveSpeedStudy.py outputs to replay instead of the 2026-12-23 benchmark")
     args = p.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    J, skipped = jobs()
+    if args.folders:
+        NOW, TOLERANCES = TOLERANCES_LATER[0], TOLERANCES_LATER     # (before the pool forks)
+    J, skipped = laterJobs(args.folders) if args.folders else jobs()
+    stopped = [] if args.folders else unfinished()
     with Pool(args.workers) as pool:
         R = pool.map(study, J, chunksize=2)
     json.dump(R, open(f'{args.out}/results.json', 'w'))
     report(R, skipped)
-    for label, folder in unfinished():
+    for label, folder in stopped:
         L, g, f = histories(folder)
         print(f'{label} ({folder}): {len(L)} states, last length {L[-1]:.4f}, gradient over the last 100 '
               f'{g[-100:].min():.4f}-{g[-100:].max():.4f}; ' +
               ', '.join(f'grad {t:g} at {k} ({l / L[-1] - 1:+.2%})' for t in TOLERANCES
                         for k, l in [stop(L, g, f, t, 1e-6)]))
-    plots(R, args.out)
+    plots(R, args.out, stopped)
