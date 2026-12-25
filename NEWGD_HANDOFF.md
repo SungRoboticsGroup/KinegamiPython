@@ -1148,6 +1148,42 @@ valid).  In the older 25-tree benchmark only seed122 starts colliding.
   (`toPathTree` pins leaf waypoints) on the length was not measured: it
   would need a run with that waypoint left free.
 
+## The whole benchmark on the current defaults, and fresh cases (`defaultsBenchmark.py`, 2026-12-25)
+Cutoff 0.5r, gradient tolerance 5e-3, `keepValid`, `allSpots` and both inner-loop
+fixes, on every valid start of the 2026-12-23 benchmark (73 trees, 40 chains) and on
+60 cases never used before (40 trees, seeds 400-443; 20 chains, 500-519).  Runs:
+`adaptiveSpeedStudy.py --suite allTrees|allChains|freshTrees|freshChains
+--variants spots stagedSpots alwaysSpots` (spots = 'adaptive'); output
+`save/overnight/2026-12-25/bench/`, tables and plots `.../reports/`.
+
+| | runs | valid and converged | median s | total h |
+|---|---|---|---|---|
+| trees, adaptive | 73 | 73 | 114 | 4.7 |
+| trees, staged | 73 | 73 | 96 | 5.2 |
+| trees, always | 73 | 72, and one crash | 121 | 5.0 |
+| chains, adaptive | 40 | 40 | 176 | 2.2 |
+| chains, staged | 40 | 40 | 148 | 2.6 |
+| chains, always | 40 | 40 | 195 | 2.5 |
+| fresh trees, adaptive | 40 | 40 | 117 | 2.8 |
+| fresh chains, adaptive | 20 | 20 | 227 | 1.2 |
+
+- No run returned an earlier state at the end, and no main-loop state left the
+  feasible set.  This is observed; what is guaranteed is under "Valid in, valid
+  out".  The crash: "Known issues".
+- **adaptive ends where always does:** no case differs by 1%.
+- **staged is shorter on trees:** adaptive is 12% longer in total, by more than 1% on
+  32 of 73 (up to 157%, seed222) and shorter on 2 (seed229, seed258, 7%).  Chains:
+  0.45% longer in total, 6 longer and 1 shorter by more than 1%.  staged is within
+  1% of the shortest of the three on 70 of 72 trees and 39 of 40 chains, adaptive on
+  41 and 34.
+- staged's minimum is sensitive to small changes: against 2026-12-23, 15 trees
+  are more than 1% shorter and 7 longer (seed211 by 44%); chain314 is 51% shorter.
+- adaptive against 2026-12-23: median change 0.00%; seed251 -80%, chain304 -5.5%; seed215,
+  unfinished then, converges.  Longer: seed218 2.6%, seed258 0.2%, seed282 0.1%, where the
+  older runs also pass 5e-3 and then go on.
+- Of the 90 seeds drawn for the fresh cases, seed406 cannot be constructed (LinkCSC:
+  "theta1 >= pi") and six trees start colliding (left out).
+
 ## A looser gradient tolerance (`toleranceStudy.py`, 2026-12-24)
 **Now the default: 5e-3** (`DEFAULT_AVOID_STOPPING`, the user's choice; 3e-3
 before; the length-only run keeps 3e-3).  `optimizeTreeLength(avoidStopping=...)`
@@ -1574,6 +1610,16 @@ Gradient-descent integration only; Kinegami's own known issues are in
     valid, the same length to 0.001%, no rejected step; over all 27, 9% fewer
     inner iterations.  `repairStudy.py`,
     `save/overnight/2026-12-25/repair/repair.png`.
+- **Open: a run can crash in NewGD's least squares** (2026-12-25).  seed282, 'always':
+  numpy's `lstsq` (LAPACK gelsd) in `_bounded_gn_step` raised "SVD did not
+  converge" on an ordinary, finite 54 x 86 system.  1 of 399 runs.  The exception
+  loses the whole run: `keepValid` does not cover it, so "valid in, valid out"
+  holds for runs that return.
+  - Not applied, awaiting the user: `save/overnight/2026-12-25/lstsqFix/lstsq.patch`
+    falls back to scipy's gelss, which solves that system.  With it NewGD's inequality,
+    path, tree and recording tests pass, and seed282 converges at 61.94, valid.
+  - Also open: whether `optimizeTreeLength` should return the last valid state when
+    anything raises, which would close the gap whatever the cause.
 - **Local minima.**  Gradient descent stops in the local minimum its start
   leads to: seed5 40.1 and seed8 64.1, where PSO reaches 21.95 and 27.03.
   Two-stage and direct runs, and two-stage from the rebuilt tree or from

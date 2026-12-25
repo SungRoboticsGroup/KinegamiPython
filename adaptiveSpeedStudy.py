@@ -52,7 +52,28 @@ SUITES = dict(
 # runs NewGD's inner loop stalled in (all start valid)
 SUITES['stalled'] = [(301, 5), (326, 5), (337, 6), (328, 7), (304, 8), (251, 10)]
 SUITES['stalledAlways'] = [(310, 4), (301, 5), (321, 5), (327, 6), (337, 6), (328, 7)]
-FIRST_CHAIN = 300                   # seeds from here on are the chain benchmark's
+CHAIN_SEEDS = set(range(300, 340)) | set(range(500, 520))   # chains; every other seed is a tree
+
+
+def isChain(seed):
+    return seed in CHAIN_SEEDS
+
+
+def case(seed):
+    """(seed, joints), as benchmarkCollisionAvoidance.spec counts them for --joints 4 10 / chains 4 8."""
+    return seed, 4 + seed % (5 if isChain(seed) else 7)
+
+
+# The whole 2026-12-23 benchmark, by whether the start collides (its starts.json; 202, 215
+# and 265 did not finish then), and seeds first used on 2026-12-25 (the valid starts from 400 on)
+COLLIDING = [202, 204, 221, 223, 224, 230, 237, 241, 242, 243, 249, 257, 263, 264, 265, 267, 269, 272, 277, 279, 283, 286,
+             290, 292, 297, 298, 299]
+FRESH_TREES = [400, 401, 402, 403, 404, 405, 407, 408, 409, 410, 412, 413, 414, 415, 416, 417, 419, 420, 421, 422, 424, 425, 426, 427, 428, 429, 430, 431, 432, 433, 434, 435, 436, 437, 438, 439, 440, 441, 442, 443]
+SUITES['allTrees'] = [case(s) for s in range(200, 300) if s not in COLLIDING]
+SUITES['allChains'] = [case(s) for s in range(300, 340)]
+SUITES['allColliding'] = [case(s) for s in COLLIDING]
+SUITES['freshTrees'] = [case(s) for s in FRESH_TREES]
+SUITES['freshChains'] = [case(s) for s in range(500, 520)]
 
 
 def variants():
@@ -70,16 +91,18 @@ def variants():
             'alwaysFree': dict(keepValid=False, collisionCheck='always', **one),
             'alwaysKept': dict(keepValid=True, collisionCheck='always', **one),
             'spots': dict(keepValid=True, allSpots=True),
+            'spotsTol3': dict(keepValid=True, allSpots=True, **was),    # the gradient tolerance before 2026-12-24
+            'stagedSpots': dict(keepValid=True, allSpots=True, collisionCheck='staged'),
             'alwaysSpots': dict(keepValid=True, allSpots=True, collisionCheck='always')}
 
 
 NAMES = ['base', 'tol', 'cut1', 'cut05', 'risky', 'riskyCut05', 'cut1Tol', 'cut05Tol', 'riskyTol', 'riskyCut05Tol']
 NAMES += ['pin:' + v for v in NAMES]
-KEEP = ['free', 'kept', 'alwaysFree', 'alwaysKept', 'spots', 'alwaysSpots']
+KEEP = ['free', 'kept', 'alwaysFree', 'alwaysKept', 'spots', 'spotsTol3', 'stagedSpots', 'alwaysSpots']
 
 
 def labelOf(seed, joints):
-    return f"{'chain' if seed >= FIRST_CHAIN else 'seed'}{seed}_{joints}joints"
+    return f"{'chain' if isChain(seed) else 'seed'}{seed}_{joints}joints"
 
 
 class Timeout(Exception):
@@ -159,7 +182,7 @@ def runCase(job):
     from benchmarkCollisionAvoidance import makeTree, measure
     from dubinsGradientDescent import DEFAULT_MAX_VIOLATION_RADII, optimizeTreeLength
     from dubins_gd import recording
-    chain = seed >= FIRST_CHAIN
+    chain = isChain(seed)
     label = labelOf(seed, joints)
     folder = os.path.join(out, 'runs', f"{label}_{variant.replace(':', '_')}")
     record = dict(seed=seed, label=label, joints=joints, kind='chain' if chain else 'tree', suite=suite,
@@ -205,7 +228,7 @@ def runCase(job):
         result.save(os.path.join(trees, f"{label}_{variant.replace(':', '_')}.tree"), saveDir=False)
     except Timeout:
         record['timeout'] = limit
-        for stage in ('adaptive', 'always'):
+        for stage in ('adaptive', 'always', 'twoStage'):
             steps = os.path.join(folder, stage, 'steps.rec')
             if os.path.exists(steps):
                 h = recording.histories(steps)

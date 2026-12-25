@@ -262,7 +262,7 @@ def optimizePinned(tree, configurations, record, options, check=False):
 
 if __name__ == '__main__':
     import argparse, tempfile, warnings
-    from adaptiveSpeedStudy import FIRST_CHAIN, SUITES, labelOf, variants
+    from adaptiveSpeedStudy import isChain, SUITES, labelOf, variants
     from benchmarkCollisionAvoidance import makeTree
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('cases', nargs='*', default=['seed259'])
@@ -271,7 +271,7 @@ if __name__ == '__main__':
     warnings.simplefilter('ignore')
     for s, n in SUITES['valid']:
         if labelOf(s, n).split('_')[0] in args.cases:
-            tree, configurations = makeTree(s, (4, 8) if s >= FIRST_CHAIN else (4, 10), s >= FIRST_CHAIN)
+            tree, configurations = makeTree(s, (4, 8) if isChain(s) else (4, 10), isChain(s))
             with tempfile.TemporaryDirectory() as folder:
                 result, run, info = optimizePinned(tree, configurations, folder, variants()[args.option], check=True)
             print(labelOf(s, n), f"{info['seconds']:.0f} s, pinning {info['pinSeconds']:.0f} s ({info['pinningEnded']}), "
