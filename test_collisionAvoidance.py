@@ -24,7 +24,8 @@ import numpy as np
 from dubinsGradientDescent import (DEFAULT_AVOID_STOPPING, DEFAULT_FEASIBLE_WITHIN, DEFAULT_MARGIN_RADII, clearanceInequality,
                                    optimizeTreeLength, searchCollisionFree, stopAtFirstCollision, toPathTree)
 import dubinsGradientDescent
-from dubinsGradientDescent import countCollisions
+from dubinsGradientDescent import countCollisions, fromPathTree
+from tubeClearance import TreeClearance
 from dubins_gd import DEFAULT_STOPPING, optimize_tree, path_optimizer
 from dubins_gd.stopping import Patience, ProjectedGradient
 from KinematicTree import loadKinematicTree
@@ -361,6 +362,61 @@ def testKeepValidFallback():
     return f"start {tree.totalLength():.2f}, normally {result.totalLength():.2f}; " + '; '.join(out)
 
 
+def testKeepValidExceptions():
+    """An exception anywhere in the call still gives a valid result no longer
+    than the start, with a warning; unusable arguments still raise."""
+    tree = randomTree(7, 4, 0.0)
+    configurations = randomConfigurations(tree, 1, seed=7)
+    names = ('optimize_tree', 'fromPathTree', 'countCollisions', 'searchCollisionFree')
+    real = {name: getattr(dubinsGradientDescent, name) for name in names}
+    evaluate, out = TreeClearance.evaluate, []
+
+    def failing(name, which):
+        """The function, raising on the calls numbered in which (from 1)."""
+        calls = [0]
+
+        def f(*args, **kwargs):
+            calls[0] += 1
+            if calls[0] in which:
+                raise np.linalg.LinAlgError(f"injected into {name}")
+            return (evaluate if name == 'evaluate' else real[name])(*args, **kwargs)
+        return f
+    cases = [('evaluate', range(60, 10 ** 9), 'always'),        # NewGD's own rescue (and nothing to repair it with)
+             ('optimize_tree', (1,), 'adaptive'),               # the length-only run
+             ('optimize_tree', (2,), 'staged'),                 # the two-stage run
+             ('searchCollisionFree', (1,), 'adaptive'),
+             ('fromPathTree', (1,), 'adaptive'),                # rebuilding the result
+             ('countCollisions', (1,), 'adaptive')]             # checking it
+    try:
+        for name, which, check in cases:
+            if name == 'evaluate':
+                TreeClearance.evaluate = failing(name, which)
+            else:
+                setattr(dubinsGradientDescent, name, failing(name, which))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                result, run = optimizeTreeLength(tree, collisionCheck=check, configurations=configurations, record=False)
+            TreeClearance.evaluate = evaluate
+            for n in names:
+                setattr(dubinsGradientDescent, n, real[n])
+            assert any('injected into ' + name in str(w.message) for w in caught), name
+            valid(result, tree, run, configurations)
+            out.append(f"{name} {result.totalLength():.2f}")
+    finally:
+        TreeClearance.evaluate = evaluate
+        for n in names:
+            setattr(dubinsGradientDescent, n, real[n])
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        for wrong, kind in ((dict(nonsense=1), TypeError), (dict(active_set='nonsense'), ValueError)):
+            try:
+                optimizeTreeLength(tree, configurations=configurations, record=False, **wrong)
+            except kind:
+                continue
+            raise AssertionError(f"{wrong} did not raise {kind.__name__}")
+    return f"start {tree.totalLength():.2f}; " + ', '.join(out)
+
+
 def testUnrepairableStartGivesUp():
     """From a length-only result with tubes through each other (clearance
     -1.5 r), no state becomes feasible: the run gives up (after
@@ -393,7 +449,7 @@ if __name__ == '__main__':
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
     tests = [testDirect, testTwoStage, testSearchFindsBoundary, testPeriodicSearch, testStopAtCollision, testAdaptive,
              testCheckEveryN, testCollisionCheckValues, testAutoTwoStage, testAvoidStopping, testUnrepairableStartGivesUp,
-             testKeepValidFaultyRepair, testKeepValidFallback]
+             testKeepValidFaultyRepair, testKeepValidFallback, testKeepValidExceptions, testNoPassThrough]
     if '--slow' in sys.argv:
         tests.append(testAutoFallback)
     named = [a for a in sys.argv[1:] if not a.startswith('-')]      # run only these

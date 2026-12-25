@@ -105,7 +105,7 @@ def labelOf(seed, joints):
     return f"{'chain' if isChain(seed) else 'seed'}{seed}_{joints}joints"
 
 
-class Timeout(Exception):
+class Timeout(BaseException):       # (an Exception would be taken for a failure and rescued by keepValid)
     pass
 
 

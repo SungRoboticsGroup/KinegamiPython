@@ -144,6 +144,10 @@ def newRecordDirectory(root: Optional[str] = None) -> str:
             return path
 
 
+class RecordMismatch(ValueError):
+    """The directory holds the record of another call or run."""
+
+
 class Recorder:
     """The record of one optimizeTreeLength call (see the module docstring).
     stage() runs (or loads, or resumes) one optimize_tree run.  Accumulates
@@ -172,7 +176,7 @@ class Recorder:
                 with open(path, 'rb') as f:
                     old = pickle.load(f)
                 if _fingerprint(old) != _fingerprint(arguments):
-                    raise ValueError(f"{self.directory} records a call with other arguments; "
+                    raise RecordMismatch(f"{self.directory} records a call with other arguments; "
                                      "record a new run in another directory")
                 return
             _writePickle(path, arguments)
@@ -213,7 +217,7 @@ class Recorder:
             if os.path.exists(os.path.join(folder, 'stage.json')):
                 with open(os.path.join(folder, 'stage.json')) as f:
                     if json.load(f)['fingerprint'] != fingerprint:
-                        raise ValueError(f"{folder} records a run with other inputs; "
+                        raise RecordMismatch(f"{folder} records a run with other inputs; "
                                          "record a new run in another directory")
                 if os.path.exists(runPath):
                     with open(runPath, 'rb') as f:

@@ -51,6 +51,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import time
+import traceback
 import warnings
 from dataclasses import dataclass, field
 from typing import Optional
@@ -775,7 +776,7 @@ def lastValidState(tree: KinematicTree, result: KinematicTree, run: TreeRun, sou
                    rootOnAxis: bool = True) -> KinematicTree:
     """optimizeTreeLength's fallback (keepValid): `result` if it is valid, else
     a valid tree from an earlier state, else a copy of `tree` if that is valid,
-    else `result` after all.  Valid: no collisions in any configuration, node
+    else `result` after all (None if it could not be built or checked).  Valid: no collisions in any configuration, node
     condition error at most VALID_CONDITION_ERROR, and no longer than `tree`.
 
     sources: (pathTree, optimize_tree arguments, OptimizeResult, last index or
@@ -794,12 +795,12 @@ def lastValidState(tree: KinematicTree, result: KinematicTree, run: TreeRun, sou
 
     def fits(pathTree):
         return pathTree.condition_error_norm() <= VALID_CONDITION_ERROR and pathTree.edge_length() <= limit
-    if not any(run.collisions) and fits(run.tree_after):
+    if result is not None and not any(run.collisions) and fits(run.tree_after):
         return result
     startCollisions = countCollisions(tree, configurations)
     if any(startCollisions):                    # nothing to preserve: a longer result may be the repair's price
         limit = np.inf
-        if not any(run.collisions) and fits(run.tree_after):
+        if result is not None and not any(run.collisions) and fits(run.tree_after):
             return result
 
     def attempt(source, k):
@@ -811,13 +812,14 @@ def lastValidState(tree: KinematicTree, result: KinematicTree, run: TreeRun, sou
             if not fits(finished.tree_after):
                 return None
             candidate = fromPathTree(tree, finished.tree_after)
-        except (AssertionError, ValueError, np.linalg.LinAlgError):       # a link that cannot be built
+            collisions = countCollisions(candidate, configurations)
+        except Exception:                           # a link that cannot be built, a failed factorization
             return None
-        collisions = countCollisions(candidate, configurations)
         return None if any(collisions) else (candidate, finished, collisions)
 
     def replace(candidate, pathTree, q, collisions, fallback, note):
-        why = f"collisions {run.collisions}" if any(run.collisions) else "node condition or length"
+        why = ("it cannot be rebuilt or checked" if result is None else
+               f"collisions {run.collisions}" if any(run.collisions) else "node condition or length")
         run.tree_after, run.collisions, run.fallback = pathTree, collisions, fallback
         run.result = dataclasses.replace(run.result, q_final=q, path_length_final=pathTree.edge_length(),
                                          message=f"{run.result.message}; result not valid ({why}): returned {note}")
@@ -976,6 +978,12 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
       if there is none by the tree itself (lastValidState; run.fallback says
       which, None normally; run.fallbackSeconds).  With verifyFinal=False
       this part is left out.
+    - an exception does not lose the run, with a warning that shows it: during
+      a collision-avoiding run NewGD ends it at the shortest feasible state
+      (run.result.error); a length-only run that fails is left out, and the
+      collision-avoiding run starts from the tree as given; if the result cannot
+      be rebuilt or checked, an earlier valid state is returned as above.
+      (Unusable arguments still raise, as does a tree given that is not valid.)
     It says nothing of configurations not given, nor of the states between two
     recorded ones (tubes could pass through each other from one valid state to
     the next).
@@ -1003,6 +1011,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     run.recordingSeconds / recordingCpuSeconds the time spent recording,
     which run.cpu_seconds leaves out.  Scripts that time a call on the wall
     clock subtract run.recordingSeconds and run.verifySeconds."""
+    from runRecord import RecordMismatch            # (runRecord imports this module)
     optimizeKwargs.setdefault('max_iter_before_final_pass', 50000)
     periodic = isinstance(collisionCheck, int) and not isinstance(collisionCheck, bool)
     if periodic and collisionCheck < 1 or not periodic and collisionCheck not in COLLISION_CHECKS:
@@ -1049,6 +1058,10 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
         if recorder is None:
             return optimize_tree(stagePathTree, q_initial=q_initial, **kwargs)
         return recorder.stage(name, startTree, rootOnAxis, stagePathTree, kwargs, q_initial, clearanceOptions)
+
+    def failed(what, error, then):
+        warnings.warn(f"optimizeTreeLength: {what} failed; {then}\n" + ''.join(traceback.format_exception(error)),
+                      RuntimeWarning, stacklevel=3)
 
     pathTree = toPathTree(tree, rootOnAxis)
     searchInfo = None
@@ -1109,33 +1122,50 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                 rule, schedules = stopAtFirstCollision(inequality, inequalityTol, clearance, checkEvery)
                 lengthKwargs = {**optimizeKwargs,
                                 'stopping': (rule,) + tuple(optimizeKwargs.get('stopping', DEFAULT_STOPPING))}
-            lengthRun = runStage('lengthOnly', tree, pathTree, lengthKwargs)
+            try:
+                lengthRun = runStage('lengthOnly', tree, pathTree, lengthKwargs)
+            except Exception as error:
+                if not keepValid or isinstance(error, RecordMismatch):
+                    raise
+                failed('the length-only run', error, 'starting from the tree as given')
+                lengthRun = None                    # (if the arguments are at fault, the next run raises again)
             if lengthKwargs is not optimizeKwargs and schedules:    # (none if loaded from its record)
                 schedule = schedules[-1]
-            if collisionCheck == 'staged':
+            if collisionCheck == 'staged' and lengthRun is not None:
                 # two-stage: from the length-only result rebuilt as a tree (and
                 # a clearance built on it: its model's node variables have
                 # other anchors).  (From the length-only run's final state
                 # instead, q_initial, seed1 ended at 20.853 rather than 20.533:
                 # the rebuilt tree's edges and anchors are parameterized
                 # afresh, and the optimizer takes another path.)
-                shortTree = fromPathTree(tree, lengthRun.tree_after)
-                shortInequality, shortClearance = clearanceInequality(shortTree, configurations, margin, cutoff,
-                                                                      spacing, ignoreInitialOverlaps, rootOnAxis,
-                                                                      flatEnds, trueDistance, allSpots=allSpots)
-                kwargs, options, runClearance = avoiding(shortInequality, shortTree, shortClearance)
-                run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis), kwargs,
-                               clearanceOptions=options)
-                attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))
-                if not run.result.converged and not run.result.message.startswith(STOPPED_FEASIBLE):
+                try:
+                    shortTree = fromPathTree(tree, lengthRun.tree_after)
+                    shortInequality, shortClearance = clearanceInequality(shortTree, configurations, margin, cutoff,
+                                                                          spacing, ignoreInitialOverlaps, rootOnAxis,
+                                                                          flatEnds, trueDistance, allSpots=allSpots)
+                    kwargs, options, runClearance = avoiding(shortInequality, shortTree, shortClearance)
+                    run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis), kwargs,
+                                   clearanceOptions=options)
+                    attempts.append(('twoStage', run.result.message, run.tree_after.edge_length()))
+                except Exception as error:          # (the start may overlap, so NewGD need not have a state to keep)
+                    if not keepValid or isinstance(error, RecordMismatch):
+                        raise
+                    failed("the two-stage run", error, 'falling back to the adaptive search')
+                    attempts.append(('twoStage', f'{type(error).__name__}: {error}', float('nan')))
+                if run is None or not run.result.converged and not run.result.message.startswith(STOPPED_FEASIBLE):
                     run, runClearance = None, clearance  # gave up: fall back to the adaptive search
-            if run is None:
+            if run is None and lengthRun is not None:
                 searched = 'adaptive' if collisionCheck == 'staged' else collisionCheck
-                searchInfo = searchCollisionFree(lengthRun, inequality, inequalityTol,
-                                                 'binary' if searched == 'binary' else 'periodic',
-                                                 clearance, checkEvery, schedule=schedule,
-                                                 constraintTol=optimizeKwargs.get('constraint_tol', 1e-4))
-                if searchInfo.index is not None:
+                try:
+                    searchInfo = searchCollisionFree(lengthRun, inequality, inequalityTol,
+                                                     'binary' if searched == 'binary' else 'periodic',
+                                                     clearance, checkEvery, schedule=schedule,
+                                                     constraintTol=optimizeKwargs.get('constraint_tol', 1e-4))
+                except Exception as error:
+                    if not keepValid:
+                        raise
+                    failed('searching the length-only run', error, 'starting from the tree as given')
+                if searchInfo is not None and searchInfo.index is not None:
                     kwargs, options, runClearance = avoiding(inequality, tree, clearance)
                     run = runStage(stageName(searched), tree, pathTree, kwargs, q_initial=searchInfo.q,
                                    clearanceOptions=options)
@@ -1159,12 +1189,19 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     run.collisionCheck = collisionCheck
     if searchInfo is not None:
         run.search = searchInfo
-    result = fromPathTree(tree, run.tree_after)
-    run.verifySeconds, run.fallbackSeconds, run.fallback = 0.0, 0.0, None
-    if verifyFinal:                                 # timed apart, and left out of timings
-        began = time.perf_counter()
-        run.collisions = countCollisions(result, configurations)
-        run.verifySeconds = time.perf_counter() - began
+    run.verifySeconds, run.fallbackSeconds, run.fallback, broken = 0.0, 0.0, None, None
+    try:
+        result = fromPathTree(tree, run.tree_after)
+        if verifyFinal:                             # timed apart, and left out of timings
+            began = time.perf_counter()
+            run.collisions = countCollisions(result, configurations)
+            run.verifySeconds = time.perf_counter() - began
+    except Exception as error:                      # e.g. a link that cannot be built
+        if not (keepValid and verifyFinal):
+            raise
+        failed('rebuilding or checking the result', error, 'looking for an earlier valid state')
+        result, run.collisions, broken = None, None, error
+    if verifyFinal:
         if keepValid:
             began = time.perf_counter()
             sources = []                            # runs to look for a valid state in, best first
@@ -1175,6 +1212,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                 if searchInfo is not None and searchInfo.index is not None:
                     sources.append((pathTree, kwargs, searchInfo.lengthRun.result, searchInfo.index))
             result = lastValidState(tree, result, run, sources, configurations, rootOnAxis)
+            if result is None:                      # not even the tree given is valid
+                raise broken
             run.fallbackSeconds = time.perf_counter() - began
         if any(run.collisions):
             warnings.warn(f"optimizeTreeLength: the result collides in {sum(c > 0 for c in run.collisions)} of "

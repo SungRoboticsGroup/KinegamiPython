@@ -11,8 +11,9 @@ length, whether a later main-loop state left the feasible set, and the time of
 a clearance evaluation with every contact spot over one per pair (first 6
 states; 12 spread over the run).
 
---stall continues seed202 from two of its last states, with NewGD's own
-_independent_rows tolerance (0.1) and with 0.01, changed in this process only.
+--stall continues seed202 from two of its last states, with nearly opposed
+contacts taken for duplicates below 0.1 of independence (NewGD before 2026-12-25)
+and below 0.01 (since; _independent_rows' opposed_tol).
 Runs and lengths of whole suites: defaultsBenchmark.py."""
 import argparse
 import sys
@@ -53,7 +54,7 @@ def repair(job):
             cost(s, range(min(6, n))), cost(s, np.linspace(0, n - 1, 12)))
 
 
-class Out(Exception):
+class Out(BaseException):           # (an Exception would be rescued by keep_feasible)
     pass
 
 
@@ -62,7 +63,7 @@ def resume(job):
     warnings.simplefilter('ignore')
     from dubins_gd import path_optimizer
     from dubins_gd.stopping import Custom
-    path_optimizer._independent_rows.__defaults__ = (None, tol)
+    path_optimizer._independent_rows.__defaults__ = (None, .1, tol)
     s = stage(f'{folder}/runs/seed202_10joints_alwaysSpots')
     inequality, L, began = s.inequality()[0], [], time.time()
 

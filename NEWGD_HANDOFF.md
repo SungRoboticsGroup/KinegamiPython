@@ -1284,7 +1284,14 @@ result, with every node condition within 1e-4, and it is no longer (to 1e-6).
    (then of the length-only run) that passes all three is returned, at worst
    the tree as given; `run.fallback` says which.  Needs verifyFinal.
 
-The guarantee rests on these two checks, not on the inner loop working:
+3. **Exceptions** (since 2026-12-25): anything raised during the run gives a warning
+   and the last valid state, not a lost run.  NewGD ends the run at its shortest
+   feasible state (`result.error`); a failed length-only run or search is left out;
+   a result that cannot be rebuilt or checked goes to 2.  Only unusable arguments and a
+   record of another call still raise.  `testKeepValidExceptions` makes each part fail.
+   (Code that stops a run by raising must derive from BaseException.)
+
+The guarantee rests on these checks, not on the inner loop working:
 `testKeepValidFaultyRepair` replaces 30% of its steps by random ones, and
 `testKeepValidFallback` makes the final check fail.  It is for the
 configurations given and `detectCollisions`' own tolerance, not for
@@ -1636,6 +1643,10 @@ center-line search.
   about the joint's own.  Of 170 random trees, seed406 could not be built (a link
   turning 189 degrees) and seeds 230, 243, 249 and 418 collided in neutral; now all
   are built and none does (`test_wafrConstruction.py`).
+  - Origin: the implementation, not the paper.  The paper's ForwardOrientation maximizes
+    xhat . nhat, which `orientJoint` does; `addJoint` then searched again, wrongly.  That
+    code dates from May 2024, before the WAFR submission, so the published
+    implementation had it too.  With `orientJoint` alone 50 of 50 trees equal the fixed ones.
   - **Every tree benchmark before this used the old trees** (gimbal chains are not
     affected): the same seed now gives another tree, on 148 of 169 seeds, of about the
     same length.  Compare tree results across this date by rerunning, or from the old
@@ -1667,8 +1678,8 @@ Gradient-descent integration only; Kinegami's own known issues are in
     valid, the same length to 0.001%, no rejected step; over all 27, 9% fewer
     inner iterations.  `repairStudy.py`,
     `save/overnight/2026-12-25/repair/repair.png`.
-- **Open: two opposed contacts are taken for one** (2026-12-25).  seed202 (10 joints,
-  starts colliding) stops valid at 439.6, not a minimum (projected gradient 0.49):
+- **Two opposed contacts were taken for one: fixed** (2026-12-25, NewGD `1873b76`).  seed202 (10 joints,
+  starts colliding) stopped valid at 439.6, not a minimum (projected gradient 0.49):
   no step can be repaired.  j6 is squeezed between the root in configuration 1 and j4 in
   configuration 3.  `_independent_rows` skips a row with less than 0.1 of its
   projection outside the rows already used, so that nearly *parallel* contacts
@@ -1677,20 +1688,15 @@ Gradient-descent integration only; Kinegami's own known issues are in
   the pair crosses that 0.1.
   - Check (`collidingStudy.py DIR --stall --seconds 100`): with 0.01 instead, 272 steps
     from the last state reach 371.4, still falling; with 0.1, none.
-  - Not fixed: a NewGD change for the user to approve.  Probably: skip a row only if
-    it points the same way as those used, not the opposite.  Needs the usual whole runs,
-    since nearly dependent rows are what made huge steps.  No valid start of the 173
-    stopped this way, but nothing rules it out.
-- **Open: a run can crash in NewGD's least squares** (2026-12-25).  seed282, 'always':
+  - The fix: a row nearly *opposite* to one already used is now used too, down to 0.01 of
+    its projection left (`_independent_rows`, `opposed_tol`); nearly parallel ones still
+    count once.  On 18 narrow grooves the old rule failed to converge in 13, the new in none.
+- **A run could crash in NewGD's least squares: fixed** (2026-12-25, NewGD `e8b1c25`).  seed282, 'always':
   numpy's `lstsq` (LAPACK gelsd) in `_bounded_gn_step` raised "SVD did not
   converge" on an ordinary, finite 54 x 86 system.  1 of 399 runs.  The exception
-  loses the whole run: `keepValid` does not cover it, so "valid in, valid out"
-  holds for runs that return.
-  - Not applied, awaiting the user: `save/overnight/2026-12-25/lstsqFix/lstsq.patch`
-    falls back to scipy's gelss, which solves that system.  With it NewGD's inequality,
-    path, tree and recording tests pass, and seed282 converges at 61.94, valid.
-  - Also open: whether `optimizeTreeLength` should return the last valid state when
-    anything raises, which would close the gap whatever the cause.
+  lost the whole run.
+  - It now falls back to scipy's gelss, which solves that system.  And whatever raises,
+    `optimizeTreeLength` returns the last valid state ("Valid in, valid out", 3).
 - **Local minima.**  Gradient descent stops in the local minimum its start
   leads to: seed5 40.1 and seed8 64.1, where PSO reaches 21.95 and 27.03.
   Two-stage and direct runs, and two-stage from the rebuilt tree or from
@@ -1800,12 +1806,12 @@ In the order planned:
 10. **Guaranteed validity**: done (user, 2026-12-24: the construction gives a
    valid tree, and the descent should keep that, however rarely it matters);
    see "Valid in, valid out".  Not covered: configurations between those
-   given, exceptions during the run ("Known issues"), and passing through between
-   two valid states: no step came near the 4r it takes, and a limit there would
-   exclude it ("Can a tube pass through another within a step?").
+   given, and passing through between two valid states: no step came near the 4r it
+   takes, and a limit there would exclude it ("Can a tube pass through another within a
+   step?").
 11. **Repairing contacts together** in NewGD's inner loop: done ("Known issues").
-12. **Before PSO:** the two open faults of 2026-12-25 ("Known issues"): opposed contacts
-   taken for one, and the least-squares crash.
+12. **Before PSO:** the two faults of 2026-12-25 ("Known issues"), opposed contacts and
+   the least-squares crash: fixed.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python
