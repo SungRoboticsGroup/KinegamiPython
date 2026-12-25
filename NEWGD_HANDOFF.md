@@ -1184,6 +1184,24 @@ fixes, on every valid start of the 2026-12-23 benchmark (73 trees, 40 chains) an
 - Of the 90 seeds drawn for the fresh cases, seed406 cannot be constructed (LinkCSC:
   "theta1 >= pi") and six trees start colliding (left out).
 
+## Colliding starts on the current defaults (`collidingStudy.py`, 2026-12-25)
+The 27 trees of seeds 200-299 that start colliding: repair, then shorten.  Not to be
+pooled with the valid starts above, and not covered by "valid in, valid out".
+`adaptiveSpeedStudy.py --suite allColliding --variants spots alwaysSpots`.
+
+- All 54 results are valid; 26 of 27 converge with either variant.  Median 267 s
+  (adaptive) and 254 s (always).  The other is seed202 ("Known issues").
+- The repair is quick: the given trees overlap by 0.06-1.88 r, and 23 of 27 are
+  feasible after the initial inner loop (2-10 iterations), the others by state 6 (at
+  most 72).  No main-loop state left the feasible set after that.
+- adaptive and always differ by more than 1% on 2: seed257 (adaptive 58% shorter) and
+  seed292 (27% longer), as on 2026-12-23.
+- Against 2026-12-23 (adaptive, both converged): seed277 4.5% shorter, seed290 5.2%
+  and seed269 8.5% longer, the rest within 0.1%.  seed242 (failed then), seed265
+  (unfinished then) now converge.
+- `allSpots` costs 1.18x per evaluation on the first states and 1.25x over the
+  runs (median; at most 1.42x), not the 1.6x seen on one start before.
+
 ## Can a tube pass through another within a step? (`passThroughStudy.py`, 2026-12-25; a measurement only)
 `keepValid` checks states, not the way between them.  For two parts of radius r to
 change sides unseen they must move at least 4r relative to each other in one step.
@@ -1638,6 +1656,20 @@ Gradient-descent integration only; Kinegami's own known issues are in
     valid, the same length to 0.001%, no rejected step; over all 27, 9% fewer
     inner iterations.  `repairStudy.py`,
     `save/overnight/2026-12-25/repair/repair.png`.
+- **Open: two opposed contacts are taken for one** (2026-12-25).  seed202 (10 joints,
+  starts colliding) stops valid at 439.6, not a minimum (projected gradient 0.49):
+  no step can be repaired.  j6 is squeezed between the root in configuration 1 and j4 in
+  configuration 3.  `_independent_rows` skips a row with less than 0.1 of its
+  projection outside the rows already used, so that nearly *parallel* contacts
+  count once.  These two are nearly *opposite* (cos -0.995): one is skipped, and
+  repairing the other pushes it past the tolerance, in turn.  The stall begins as
+  the pair crosses that 0.1.
+  - Check (`collidingStudy.py DIR --stall --seconds 100`): with 0.01 instead, 272 steps
+    from the last state reach 371.4, still falling; with 0.1, none.
+  - Not fixed: a NewGD change for the user to approve.  Probably: skip a row only if
+    it points the same way as those used, not the opposite.  Needs the usual whole runs,
+    since nearly dependent rows are what made huge steps.  No valid start of the 173
+    stopped this way, but nothing rules it out.
 - **Open: a run can crash in NewGD's least squares** (2026-12-25).  seed282, 'always':
   numpy's `lstsq` (LAPACK gelsd) in `_bounded_gn_step` raised "SVD did not
   converge" on an ordinary, finite 54 x 86 system.  1 of 399 runs.  The exception
@@ -1753,7 +1785,7 @@ In the order planned:
    relative to the length or the number of links; before stopping, a check that
    the state is not a saddle (a small perturbation, or a few more steps while
    the gradient is not falling).
-9. **NewGD's inner loop**: fixed ("Known issues").
+9. **NewGD's inner loop**: the stalls of 2026-12-24 are fixed; see 12 for what is left.
 10. **Guaranteed validity**: done (user, 2026-12-24: the construction gives a
    valid tree, and the descent should keep that, however rarely it matters);
    see "Valid in, valid out".  Not covered: configurations between those
@@ -1761,6 +1793,8 @@ In the order planned:
    two valid states: no step came near the 4r it takes, and a limit there would
    exclude it ("Can a tube pass through another within a step?").
 11. **Repairing contacts together** in NewGD's inner loop: done ("Known issues").
+12. **Before PSO:** the two open faults of 2026-12-25 ("Known issues"): opposed contacts
+   taken for one, and the least-squares crash.
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python
