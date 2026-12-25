@@ -261,8 +261,12 @@ def testDefaultCutoff():
             model = stage.model()
             model.set_q(stage.q(k))
             g = inequality(model)[0]
-            d = clearance.evaluate(stage.q(k), cutoff=cutoff).clearance
-            assert np.array_equal(g, d[np.isfinite(d)]), k
+            spots = cutoff if stage.clearanceOptions.get('allSpots') else None
+            result = clearance.evaluate(stage.q(k), cutoff=cutoff, spots=spots)
+            d = result.clearance[np.isfinite(result.clearance)]
+            if spots is not None:
+                d = np.concatenate([d, result.spots.clearance])
+            assert np.array_equal(g, d), k
             count += len(g)
         return count
     old = run.record + '_cutoffNone'

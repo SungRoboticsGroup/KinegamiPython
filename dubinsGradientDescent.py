@@ -295,7 +295,7 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
                         margin: float = 0.0, cutoff: Optional[float] = None,
                         spacing: Optional[float] = None, ignoreInitialOverlaps: bool = False,
                         rootOnAxis: bool = True, flatEnds: bool = True, trueDistance: bool = False,
-                        riskyOnly: bool = False):
+                        riskyOnly: bool = False, allSpots: bool = True):
     """The tubes' clearances (tubeClearance.py) as inequality constraints for
     dubins_gd.optimize_tree: g = clearance - margin >= 0 for every pair
     KinematicTree checks, in every configuration (default: the current one).
@@ -314,6 +314,10 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
     before, not on q alone: use one for one run, and riskyCheckpoint(inequality)
     as one of the run's stopping rules, so that its checkpoints keep the set.
 
+    allSpots (default True): a pair that comes within the cutoff in several
+    separate places has a row for each (evaluate(spots=...)), the lowest of
+    every pair first, then the others; False: only the closest place.
+
     Returns (inequality, clearance): the function to pass to
     optimize_tree, and the TreeClearance it evaluates."""
     from tubeClearance import RiskySet, buildTreeClearance  # (tubeClearance imports this module)
@@ -324,9 +328,15 @@ def clearanceInequality(tree: KinematicTree, configurations: Optional[list] = No
     risky = RiskySet(tree.r, initial.clearance.shape) if riskyOnly else None
 
     def inequality(optimizerModel):
-        result = clearance.evaluate(optimizerModel.get_q(), cutoff=margin + cutoff, risky=risky)
+        result = clearance.evaluate(optimizerModel.get_q(), cutoff=margin + cutoff, risky=risky,
+                                    spots=margin + cutoff if allSpots else None)
         rows = np.isfinite(result.clearance) & ~ignore
-        return result.clearance[rows] - margin, result.gradient[rows]
+        g, dg = result.clearance[rows] - margin, result.gradient[rows]
+        if allSpots:
+            more = ~ignore[result.spots.configuration, result.spots.pair]
+            g = np.concatenate([g, result.spots.clearance[more] - margin])
+            dg = np.concatenate([dg, result.spots.gradient[more]])
+        return g, dg
     inequality.risky = risky
     return inequality, clearance
 
@@ -853,7 +863,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                        ignoreInitialOverlaps: bool = False, verifyFinal: Optional[bool] = None,
                        flatEnds: bool = True, trueDistance: bool = False, record=True, checkpointEvery: Optional[int] = None,
                        avoidStopping: Optional[tuple] = None, riskyOnly: bool = False,
-                       keepValid: bool = True, **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
+                       keepValid: bool = True, allSpots: bool = True, **optimizeKwargs) -> tuple[KinematicTree, TreeRun]:
     """Minimize the total link length of a copy of `tree` with
     dubins_gd.optimize_tree (keyword arguments are passed on to it), keeping
     every joint on its axis of motion and, unless collisionCheck='never',
@@ -948,6 +958,12 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     sees a pair only once it is in that set; one that enters already
     overlapping by more than max_inequality_violation has the step halved.
 
+    allSpots (default True): the optimizer sees every separate place where a
+    pair of parts comes within the cutoff, not only its closest one
+    (clearanceInequality).  With one place per pair, a step kept clear of it
+    can run into the other, so that where a pair touches in two places the
+    run can creep, halving every step.
+
     keepValid (default True; not for collisionCheck='never'): if the tree
     given is valid (no collisions by detectCollisions in the configurations
     given), so is the result, and it is no longer (to VALID_LENGTH_RTOL):
@@ -1007,6 +1023,9 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
     added = {} if avoidStopping is None else dict(avoidStopping=tuple(avoidStopping))
     if riskyOnly:
         added['riskyOnly'] = True
+    allSpots = allSpots and avoid
+    if allSpots:
+        added['allSpots'] = True
     keepValid = keepValid and avoid
     if keepValid:
         added['keepValid'] = True
@@ -1049,9 +1068,11 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                               RuntimeWarning, stacklevel=2)
         nominal = spacing
         clearanceOptions = dict(configurations=configurations, margin=margin, cutoff=cutoff, spacing=spacing,
-                                ignoreInitialOverlaps=ignoreInitialOverlaps, flatEnds=flatEnds, trueDistance=trueDistance)
+                                ignoreInitialOverlaps=ignoreInitialOverlaps, flatEnds=flatEnds, trueDistance=trueDistance,
+                                **(dict(allSpots=True) if allSpots else {}))      # (recorded like `added`)
         inequality, clearance = clearanceInequality(tree, configurations, margin, cutoff, spacing,
-                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds, trueDistance)
+                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds, trueDistance,
+                                                    allSpots=allSpots)
         for message in _budgetWarnings(clearanceErrorBudget(spacing=nominal, **budgetArgs), nominal, tree.r,
                                        marginGiven=marginGiven):
             warnings.warn(f"optimizeTreeLength: {message}", RuntimeWarning, stacklevel=2)
@@ -1072,7 +1093,8 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
             if not riskyOnly:
                 return {**constrained, 'inequality': inequality}, clearanceOptions, stageClearance
             own, ownClearance = clearanceInequality(startTree, configurations, margin, cutoff, spacing,
-                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds, trueDistance, True)
+                                                    ignoreInitialOverlaps, rootOnAxis, flatEnds, trueDistance, True,
+                                                    allSpots)
             return ({**constrained, 'inequality': own,
                      'stopping': tuple(constrained['stopping']) + (riskyCheckpoint(own),)},
                     {**clearanceOptions, 'riskyOnly': True}, ownClearance)
@@ -1100,7 +1122,7 @@ def optimizeTreeLength(tree: KinematicTree, rootOnAxis: bool = True, collisionCh
                 shortTree = fromPathTree(tree, lengthRun.tree_after)
                 shortInequality, shortClearance = clearanceInequality(shortTree, configurations, margin, cutoff,
                                                                       spacing, ignoreInitialOverlaps, rootOnAxis,
-                                                                      flatEnds, trueDistance)
+                                                                      flatEnds, trueDistance, allSpots=allSpots)
                 kwargs, options, runClearance = avoiding(shortInequality, shortTree, shortClearance)
                 run = runStage('twoStage', shortTree, toPathTree(shortTree, rootOnAxis), kwargs,
                                clearanceOptions=options)

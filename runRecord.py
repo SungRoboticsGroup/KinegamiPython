@@ -347,7 +347,7 @@ class StageView:
             return None
         if self._inequality is None:
             from dubinsGradientDescent import clearanceInequality
-            options = dict(self.clearanceOptions)
+            options = {'allSpots': False, **self.clearanceOptions}      # (recorded since 2026-12-24)
             if options.get('cutoff') is None:        # recorded before 2026-12-24, when the default was 2r
                 options['cutoff'] = 2 * self.startTree.r
             self._inequality = clearanceInequality(self.startTree, **options, rootOnAxis=self.rootOnAxis)
@@ -359,7 +359,11 @@ class StageView:
 
     def evaluate(self, k: int, cutoff=None):
         """The clearance (TreeClearance.evaluate) the optimizer saw at state k."""
-        return self.clearance().evaluate(self.q(k), cutoff=cutoff)
+        options = self.clearanceOptions
+        spots = None
+        if options.get('allSpots'):
+            spots = options['margin'] + options['cutoff']
+        return self.clearance().evaluate(self.q(k), cutoff=cutoff, spots=spots)
 
 
 class RunView:
@@ -405,7 +409,7 @@ def resumeRun(directory: str, **overrides):
     if arguments['cutoff'] is None and arguments['collisionCheck'] != 'never':
         raise ValueError(f"{directory} records a call made when the default cutoff was 2r (before 2026-12-24), "
                          f"which cannot be resumed; rerun it with cutoff={2 * arguments['tree'].r} in a new record directory")
-    arguments = {'keepValid': False, **arguments, **overrides}      # (recorded only when on, since 2026-12-24)
+    arguments = {'keepValid': False, 'allSpots': False, **arguments, **overrides}      # (recorded only when on, since 2026-12-24)
     optimizeKwargs = arguments.pop('optimizeKwargs')
     tree = arguments.pop('tree')
     return optimizeTreeLength(tree, record=directory, **arguments, **optimizeKwargs)

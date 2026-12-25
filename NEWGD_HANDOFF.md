@@ -1233,6 +1233,48 @@ Whole runs with and without it and the inner-loop fix (`keepValidStudy.py`,
   on; chain337 and chain326 ('adaptive') take 2952 instead of 234 and 6510
   instead of 2705 for 0.002% and 0.04%.
 
+## Every contact spot of a pair (`allSpots`, 2026-12-24)
+`optimizeTreeLength(allSpots=True)`, the default: a pair of parts that comes
+within the cutoff in several separate places gives the optimizer an inequality
+for each, not only for the closest (`TreeClearance.evaluate(spots=...)`, whose
+`result.spots` holds the others).
+- Why: a step kept clear of the one reported place runs into the other.  In
+  seed251, links j5 and j9 touch in two places 2.1 r apart; the reported point
+  jumped between them, and every step was halved to 1/500 or less.
+- Finding them (`contactSamples`): local minima of the distance over both parts'
+  samples.  Two straight parts have one; with one straight part they are minima
+  along the other; otherwise a grid of every 4th sample is searched as well.
+  Against an exhaustive search on 25 states each of 19 runs, everything left out
+  either led down to a spot already found, or lay along one long, nearly
+  parallel contact (seed227) with values equal to about 1e-4 r.
+- All are refined before the lowest is chosen.  Without `spots` the closest
+  *samples* are chosen first, which could give the higher of two places (by
+  3e-5 r in seed251).
+- Not reported: a place within 0.5 r of a lower one on both parts, and, with
+  flat ends, one at a flat end or inside a part, where the round distance is not
+  the flat-ended one.  The pair's own clearance still covers these, so validity
+  does not depend on this list.
+- Records made before have no `allSpots` and are rebuilt and resumed without it.
+
+Whole runs with and without it, all from valid starts (`contactSpotStudy.py`,
+`adaptiveSpeedStudy.py --variants kept spots`; 27 pairs of runs):
+
+| | one spot per pair | every spot |
+|---|---|---|
+| seed251 | 731.4 after 1 h, still running | 567.4, ended after 46 min (see "Known issues") |
+| 'always', chain337 | 86.242, 518 steps | 86.042, 2613 steps |
+| the other 25: length | - | the same to 0.002% |
+| the usual 15 cases: inner iterations | - | 0.95x (seed226 0.45x) |
+
+- All finished results are valid, and no state of a main loop left the feasible
+  set.  (One state inside seed214's final pass overlaps by 4e-7 r more than the
+  tolerance, with and without; the state returned after it does not.)
+- Cost: 9-25% more time per evaluation on an idle machine (7 runs' states).
+  From a start with many collisions (testUnrepairableStartGivesUp) it was about
+  1.6x per step before straight parts were treated apart.
+- The runs were made just before that speed-up; seed226, seed227, seed209 and
+  chain336 rerun with the final code end at the same lengths.
+
 ## Fewer pairs evaluated: smaller cutoff or a risky set (`adaptiveSpeedStudy.py`, 2026-12-24)
 Two ways to measure fewer (configuration, pair)s in the collision-avoiding
 runs.  Since this study the default `cutoff` is 0.5r
@@ -1520,10 +1562,18 @@ Gradient-descent integration only; Kinegami's own known issues are in
   - On 198 stalled states, 10 iterations: 4 became feasible before, 178 with the
     first change, 23 with the second, 198 with both.  Whole runs: see "Valid
     in, valid out".
-- **seed251 (10 joints) is still slow**: with keepValid it is at 726.6 (without the
-  inner-loop fix) and 732.5 (with it) after an hour, valid but far from a
-  minimum (projected gradient 1.06).  With the fix alone Patience ends it at
-  721.6 after 55 min.  Contacts cut the steps to 0.002-0.008, not the inner loop.
+- **The inner loop can go round in circles between contacts.**  seed251
+  (10 joints) now ends after 46 min at 567.4, valid, but not at a minimum
+  (projected gradient 0.73): no step from there is feasible after repair.
+  Links j5 and j9 touch in two places in configuration 2 and one in
+  configuration 3, all at the tolerance (-1.0e-4).  The inner loop repairs only
+  the rows below the tolerance, so repairing one configuration's contact
+  lowers the other's to -1.9e-4, and back, every iteration.  Candidate fix (NewGD):
+  keep the rows violated earlier in the same repair, or close to the tolerance,
+  in the system it solves.
+- **seed251's start is slow in any case**: from 1533 to 749 takes some 2300
+  inner iterations; half of them in 59 steps halved where the clearance curves
+  below its linear prediction.
 - **Local minima.**  Gradient descent stops in the local minimum its start
   leads to: seed5 40.1 and seed8 64.1, where PSO reaches 21.95 and 27.03.
   Two-stage and direct runs, and two-stage from the rebuilt tree or from
@@ -1558,7 +1608,8 @@ Gradient-descent integration only; Kinegami's own known issues are in
   object per configuration, the flat-end values), so coarser sampling saves
   little; the error budget fixes the spacing at r/20 anyway.  (Now
   1.19-1.89x lower: "Clearance speed-ups".)
-- **testUnrepairableStartGivesUp takes ~50 s** since straights are
+- **testUnrepairableStartGivesUp is slow** (~50 s when this was written; 166 s on
+  2026-12-24 with the other suites running) since straights are
   resampled as they grow (it gave up after 1 step in 4 s before, through
   the divergence guard; then after 20 steps in ~100 s; with
   max_inequality_violation 0.01 r, after 7 steps, again through the
@@ -1633,6 +1684,7 @@ In the order planned:
    see "Valid in, valid out".  Not covered: configurations between those
    given, and passing through between two valid states (it would take a limit
    on each step's motion).
+11. **Repair contacts together** in NewGD's inner loop ("Known issues", seed251).
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python

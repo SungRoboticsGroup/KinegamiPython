@@ -60,6 +60,7 @@ from typing import Optional
 import numpy as np
 from scipy.optimize import nnls
 from scipy.spatial import cKDTree
+from scipy.spatial.distance import cdist
 from spatialmath.base import trinv
 
 from dubins_gd.kinematics import forward_kinematics
@@ -497,6 +498,7 @@ class _Prepared:
         self.points = points
         self._box = None
         self._tree = None
+        self._straight = None
 
     @property
     def length(self):
@@ -517,6 +519,21 @@ class _Prepared:
     def hi(self):
         self.lo
         return self._box[1]
+
+    @property
+    def straight(self):
+        """Whether the points lie on one line, in order (computed on first use)."""
+        if self._straight is None:
+            along = self.points - self.points[0]
+            end = along[-1]
+            total = np.sqrt(end @ end)
+            if total == 0:
+                self._straight = False
+            else:
+                t = along @ (end / total)
+                self._straight = bool(np.abs(along - t[:, None] * (end / total)).max() < 1e-9 * max(1.0, total)
+                                      and np.all(t[1:] >= t[:-1]))
+        return self._straight
 
     @property
     def tree(self):
@@ -587,6 +604,107 @@ def closestSamples(A: _Prepared, B: _Prepared, upper: float = np.inf):
     return (int(nearest[j]), j) if np.isfinite(d[j]) else None
 
 
+def contactSamples(A: _Prepared, B: _Prepared, upper: float, stride: int = 4) -> list:
+    """Sample pairs (i, j) of A and B at most `upper` apart that are local
+    minima of the distance over both sample indices (no closer pair among the
+    8 around (i, j)), the closest pair of all first.  Several may belong to
+    one contact, so refine them before telling contacts apart
+    (_separateSpots).  Looking along one part alone would not do: where B
+    passes the same point of A twice, only the nearer pass is a minimum over
+    B there.
+
+    Two straight parts have only one (their distance is convex).  With one
+    straight part, every one is a minimum along the other part of its samples'
+    distance to the straight one.  Otherwise they are found by going down over all samples from two sets of starts:
+    the minima, along the part with fewer samples, of each sample's distance
+    to the other part (exact, but it cannot show a pass behind a nearer one),
+    and the minima among every stride-th sample of both.  stride=1 finds
+    every one; a larger stride can miss one that is both behind a nearer pass
+    and in a shallow or narrow basin."""
+    if len(A.points) < 2 or len(B.points) < 2:
+        return []
+    flip = len(A.points) > len(B.points)
+    X, large = (B.points, A) if flip else (A.points, B)
+    Y = large.points
+    d, nearest = large.tree.query(X, distance_upper_bound=upper)
+    closest = int(np.argmin(d))
+    if not np.isfinite(d[closest]):
+        return []
+
+    def minima(d):                                      # indices of d's local minima (within upper)
+        padded = np.concatenate([[np.inf], d, [np.inf]])
+        return np.nonzero(np.isfinite(d) & (d <= padded[:-2]) & (d <= padded[2:]))[0]
+    straightX, straightY = (B.straight, A.straight) if flip else (A.straight, B.straight)
+    i, j = np.array([closest]), nearest[[closest]]
+    if stride > 1 and straightX and straightY:
+        pass
+    elif stride > 1 and straightX:                      # along Y, the curved part
+        d, nearest = (B if flip else A).tree.query(Y, distance_upper_bound=upper)
+        more = minima(d)
+        i, j = np.append(i, nearest[more]), np.append(j, more)
+    else:
+        more = minima(d)
+        i, j = np.append(i, more), np.append(j, nearest[more])
+        if stride == 1 or not straightY:
+            more = _gridMinima(X, Y, np.isfinite(d), upper, stride)
+            i, j = np.append(i, more[0]), np.append(j, more[1])
+
+    # down to a local minimum over all samples
+    value = np.linalg.norm(X[i] - Y[j], axis=1)
+    moving = np.arange(1, len(i))
+    while len(moving):
+        ii = np.clip(i[moving, None] + _AROUND[:, 0], 0, len(X) - 1)
+        jj = np.clip(j[moving, None] + _AROUND[:, 1], 0, len(Y) - 1)
+        around = np.linalg.norm(X[ii] - Y[jj], axis=2)
+        best = np.argmin(around, axis=1)
+        row = np.arange(len(moving))
+        lower = around[row, best] < value[moving]
+        moving, row, best = moving[lower], row[lower], best[lower]
+        i[moving], j[moving], value[moving] = ii[row, best], jj[row, best], around[row, best]
+    pairs = dict.fromkeys((int(a), int(b)) for a, b, v in zip(i, j, value) if v <= upper)
+    return [(b, a) for a, b in pairs] if flip else list(pairs)
+
+
+def _gridMinima(X: np.ndarray, Y: np.ndarray, near: np.ndarray, upper: float, stride: int) -> tuple:
+    """Indices (i, j) of the local minima of the distance among every
+    stride-th sample (and the last) of X and Y; near: which samples of X are
+    within `upper` of Y."""
+    coarseX, coarseY = (np.append(np.arange(0, len(Z) - 1, stride), len(Z) - 1) for Z in (X, Y))
+    keep = np.zeros(len(coarseX), dtype=bool)
+    cell = np.nonzero(near)[0] // stride
+    keep[cell] = keep[np.minimum(cell + 1, len(keep) - 1)] = True
+    I = np.nonzero(keep)[0]
+    lo, hi = X[coarseX[I]].min(axis=0) - upper, X[coarseX[I]].max(axis=0) + upper
+    J = np.nonzero(np.all((Y[coarseY] >= lo) & (Y[coarseY] <= hi), axis=1))[0]
+    if not len(J):
+        return np.empty(0, dtype=int), np.empty(0, dtype=int)
+    # their distances, with a border (and a gap wherever indices are skipped) of inf
+    row, col = (np.arange(len(k)) + 1 + np.concatenate([[0], np.cumsum(np.diff(k) > 1)]) for k in (I, J))
+    D = np.full((row[-1] + 2, col[-1] + 2), np.inf)
+    D[np.ix_(row, col)] = cdist(X[coarseX[I]], Y[coarseY[J]])
+    step = _stepLengths(X).max() + _stepLengths(Y).max()
+    inner = D[1:-1, 1:-1]
+    lowest = inner <= upper + stride * step / 2         # (a pair between them can be closer)
+    for da, db in _AROUND:
+        lowest &= inner <= D[1 + da:D.shape[0] - 1 + da, 1 + db:D.shape[1] - 1 + db]
+    a, b = np.nonzero(lowest)
+    return coarseX[I[np.searchsorted(row, a + 1)]], coarseY[J[np.searchsorted(col, b + 1)]]
+
+
+_AROUND = np.array([(0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)])
+
+
+def _separateSpots(value: np.ndarray, pa: np.ndarray, pb: np.ndarray, apart: float) -> list:
+    """Indices of the separate contact spots among a pair's refined ones,
+    lowest first: each more than `apart` from every lower one kept, on at
+    least one of the two parts."""
+    kept = []
+    for k in np.argsort(value, kind='stable'):
+        if all(np.linalg.norm(pa[k] - pa[m]) > apart or np.linalg.norm(pb[k] - pb[m]) > apart for m in kept):
+            kept.append(int(k))
+    return kept
+
+
 def _neighborSegments(i: np.ndarray, count: np.ndarray, neighbors: int) -> np.ndarray:
     """For closest samples i of polylines with `count` points: the 2*neighbors
     segment indices around each (shape (F, 2*neighbors)), clamped into the
@@ -605,11 +723,34 @@ class ClearanceResult:
     gradient over the model's global q (C, P, n), and the closest points on
     the pair's first and second object (C, P, 3).  Pairs that could not be
     measured (an object of no length), or that are farther apart than the
-    cutoff, have clearance inf, zero gradient and NaN points."""
+    cutoff, have clearance inf, zero gradient and NaN points.
+
+    spots: with evaluate(spots=...), the pairs' other contact spots (else
+    None)."""
     clearance: np.ndarray
     gradient: np.ndarray
     pointsA: np.ndarray
     pointsB: np.ndarray
+    spots: Optional["ContactSpots"] = None
+
+
+@dataclass
+class ContactSpots:
+    """Contact spots beyond each pair's lowest one (which ClearanceResult's
+    arrays hold), one per row: its configuration and pair, clearance (S,),
+    gradient (S, n) and closest points (S, 3).  Never below the pair's own
+    clearance."""
+    configuration: np.ndarray
+    pair: np.ndarray
+    clearance: np.ndarray
+    gradient: np.ndarray
+    pointsA: np.ndarray
+    pointsB: np.ndarray
+
+    @classmethod
+    def none(cls, n: int) -> "ContactSpots":
+        return cls(np.empty(0, dtype=int), np.empty(0, dtype=int), np.empty(0), np.empty((0, n)),
+                   np.empty((0, 3)), np.empty((0, 3)))
 
 
 class RiskySet:
@@ -709,6 +850,7 @@ class TreeClearance:
     FLAT_REACH_RADII = 2.0      # flatEnds: pairs farther apart than this (round, in radii) stay round
     TRUE_REACH_RADII = (0.1, 0.8)       # trueDistance: D up to the first (m, in radii), m from the second
     TRUE_DEPTH_RADII = (-1.0, -1.5)
+    SPOT_APART_RADII = 0.5              # contact spots of a pair closer than this on both parts count as one
     TRUE_TOL_RADII = 5e-4               # m counts as the true distance if D is at most this much above it
 
     def __init__(self, model: TreeModel, objects: list, pairs: list, bodyTransforms: list,
@@ -1129,7 +1271,8 @@ class TreeClearance:
         return J
 
     def evaluate(self, q: Optional[np.ndarray] = None, cutoff: Optional[float] = None,
-                 neighbors: int = 2, risky: Optional[RiskySet] = None) -> ClearanceResult:
+                 neighbors: int = 2, risky: Optional[RiskySet] = None,
+                 spots: Optional[float] = None) -> ClearanceResult:
         """The clearances at q (default: the model's current state; given q is
         set on the model).  cutoff: if given, pairs whose clearance is more
         than this are not measured (left at inf): those whose bounding boxes
@@ -1139,6 +1282,20 @@ class TreeClearance:
         leaves nothing are not measured either.  risky: if given, it is
         updated and only its pairs are measured (those within the cutoff);
         their values are the same as without it.
+
+        spots: if given, look for every place where a pair comes that close
+        (clearance at most spots), not only the closest: each separate local
+        minimum of the distance between the center lines is refined, the
+        lowest is the pair's clearance, and the others are result.spots.
+        Without it the closest *samples* are chosen before refining, so where
+        two spots are about equally close the value can be the higher one's
+        (by about the sampling error, spacing^2 / (8 r)), and an optimizer
+        learns of the second only once it is the closer one.  Spots within
+        SPOT_APART_RADII of a lower one (on both parts) are left out: center
+        lines bend with radius r or more, so their directions hardly differ.
+        So is, with flatEnds, one at a flat end or inside a part, whose round
+        distance is not the flat-ended clearance; the pair's own clearance
+        still covers it.
 
         In three phases (a fourth with trueDistance: _trueValues, the search over
         the surfaces of the pairs near contact): the closest samples of each pair (k-d trees, one
@@ -1221,11 +1378,16 @@ class TreeClearance:
                     candidates = np.nonzero(risky.update(c, np.where(measured, gap - radii, np.inf)))[0]
                 candidates = candidates[gap[candidates] <= upper[candidates]]
             for p in candidates:
+                if spots is not None:
+                    several = contactSamples(views[va[p]], views[vb[p]], min(upper[p], spots + radii[p]))
+                    found += [(c, p, va[p], vb[p], i, j) for i, j in several]
+                    if several or upper[p] <= spots + radii[p]:         # (found, or nothing within upper)
+                        continue
                 ij = closestSamples(views[va[p]], views[vb[p]], upper[p])
                 if ij is not None:
                     found.append((c, p, va[p], vb[p], ij[0], ij[1]))
         if not found:
-            return ClearanceResult(clearance, gradient, pointsA, pointsB)
+            return ClearanceResult(clearance, gradient, pointsA, pointsB, None if spots is None else ContactSpots.none(n))
         fc, fp, fva, fvb, fi, fj = (np.array(col) for col in zip(*found))
 
         # Phase 2: every view's points in one array, and the closest points on
@@ -1250,9 +1412,39 @@ class TreeClearance:
         ia, ib = sa[rows, best], sb[rows, best]
         s, t = s_[flat], t_[flat]
         pa, pb, d = pa[flat], pb[flat], dist[rows, best]
+        viewC, viewK = np.array(viewC), np.array(viewK)
+
+        # With several spots per pair: rows F.. are the others, after each
+        # pair's lowest (rows 0..F-1, all that phases 2b and 4 look at).
+        F = len(fp)
+        if spots is not None:
+            lowest, others = [], []
+            first = np.nonzero(np.concatenate([[True], (np.diff(fc) != 0) | (np.diff(fp) != 0)]))[0]
+            for a, b in zip(first, np.append(first[1:], F)):
+                kept = [0] if b - a == 1 else _separateSpots(d[a:b], pa[a:b], pb[a:b], self.SPOT_APART_RADII * radii[fp[a]] / 2)
+                lowest.append(a + kept[0])
+                others += [a + k for k in kept[1:]]
+            others = np.array(others, dtype=int)
+            others = others[d[others] - radii[fp[others]] <= spots]
+            if self.flatEnds and len(others):
+                k = others
+                ka, kb = pairA[fp[k]], pairB[fp[k]]
+                capsule = np.array([getattr(obj, 'capsule', False) for obj in self.objects])
+
+                def atEnd(v, seg, u):
+                    return ((seg == 0) & (u <= 1e-9)) | ((seg == count[v] - 2) & (u >= 1 - 1e-9))
+                notFlat = ~capsule[ka] & (atEnd(fva[k], ia[k], s[k]) | (d[k] <= radius[ka] * (1 + 1e-3)))
+                # (a windowed pair's b is round)
+                notFlat |= ~capsule[kb] & ~windowed[fc[k], fp[k]] & (atEnd(fvb[k], ib[k], t[k])
+                                                                    | (d[k] <= radius[kb] * (1 + 1e-3)))
+                others = others[~notFlat]
+            order = np.concatenate([np.array(lowest, dtype=int), others])
+            F = len(lowest)
+            fc, fp, fva, fvb, ia, ib, s, t, pa, pb, d = (x[order] for x in (fc, fp, fva, fvb, ia, ib, s, t, pa, pb, d))
+        allRows = fc, fp, fva, fvb, ia, ib, s, t, pa, pb, d
+        fc, fp, fva, fvb, ia, ib, s, t, pa, pb, d = (x[:F] for x in allRows)
         clearance[fc, fp] = d - radii[fp]
         pointsA[fc, fp], pointsB[fc, fp] = pa, pb
-        viewC, viewK = np.array(viewC), np.array(viewK)
 
         # Phase 2b (flatEnds): the one-sided flat-ended values (see the class
         # docstring); their gradients replace the round ones after phase 3.
@@ -1269,6 +1461,7 @@ class TreeClearance:
         self.lastFlatEnds = len(flatRows)
 
         # Phase 3: derivatives of the segments' end points, grouped by object.
+        allC, allP, fva, fvb, ia, ib, s, t, pa, pb, d = allRows
         # Slots 0, 1: A's segment ends; 2, 3: B's.  Each view point is
         # (1 - w) sample i0 + w sample i1.
         reqV = np.concatenate([fva, fva, fvb, fvb])
@@ -1297,13 +1490,14 @@ class TreeClearance:
         for row, (v, i) in enumerate(zip(reqV, reqLocal)):       # moving window ends
             if views[v].corrections and int(i) in views[v].corrections:
                 J[row] += views[v].corrections[int(i)]
-        F = len(fp)
-        dpa = (1 - s)[:, None, None] * J[:F] + s[:, None, None] * J[F:2 * F]
-        dpb = (1 - t)[:, None, None] * J[2 * F:3 * F] + t[:, None, None] * J[3 * F:]
+        N = len(allP)
+        dpa = (1 - s)[:, None, None] * J[:N] + s[:, None, None] * J[N:2 * N]
+        dpb = (1 - t)[:, None, None] * J[2 * N:3 * N] + t[:, None, None] * J[3 * N:]
         positive = d > 0
-        unit = np.zeros((F, 3))
+        unit = np.zeros((N, 3))
         unit[positive] = (pa - pb)[positive] / d[positive, None]
-        gradient[fc, fp] = np.einsum('fi,fin->fn', unit, dpa - dpb)
+        slope = np.einsum('fi,fin->fn', unit, dpa - dpb)
+        gradient[fc, fp] = slope[:F]
         if len(flatRows):
             gradient[fc[flatRows], fp[flatRows]] = flatGradient
 
@@ -1316,7 +1510,16 @@ class TreeClearance:
                 frameSamples)
             at = fc[trueRows], fp[trueRows]
             clearance[at], gradient[at], pointsA[at], pointsB[at] = value, trueGradient, xA, xB
-        return ClearanceResult(clearance, gradient, pointsA, pointsB)
+        if spots is None:
+            return ClearanceResult(clearance, gradient, pointsA, pointsB)
+
+        # the other spots, without any that phases 2b or 4 moved the pair's lowest to
+        oc, op = allC[F:], allP[F:]
+        apart = (self.SPOT_APART_RADII * radii[op] / 2)
+        new = ((np.linalg.norm(pa[F:] - pointsA[oc, op], axis=1) > apart)
+               | (np.linalg.norm(pb[F:] - pointsB[oc, op], axis=1) > apart))
+        others = ContactSpots(oc[new], op[new], (d[F:] - radii[op])[new], slope[F:][new], pa[F:][new], pb[F:][new])
+        return ClearanceResult(clearance, gradient, pointsA, pointsB, others)
 
 
 # ---------------------------------------------------------------------------

@@ -1001,10 +1001,90 @@ def testRiskySet():
     return f"{measured} of {full} clearances within 2r measured, identical; {entered} entered, {left} left"
 
 
+def testContactSpots():
+    """evaluate(spots=...): a bar between the arms of a U touches both, at the
+    same point of the bar, and both are found; and on random trees, bent so
+    that they collide, the lowest spot is the pair's clearance (never above
+    evaluate's without spots, and within its sampling error of it), the others
+    are not below it, are as far apart as SPOT_APART_RADII says, are distances
+    between points of the two parts, and have the gradients that finite
+    differences give."""
+    from types import SimpleNamespace
+    from tubeClearance import _Prepared, contactSamples
+
+    def prepared(points):
+        return _Prepared(SimpleNamespace(points=np.asarray(points, dtype=float), distinct=None, monotonic=None))
+    u = np.linspace(-6, 6, 241)
+    bar = prepared(np.stack([u, 0 * u, 0 * u], axis=1))
+    a = np.linspace(-np.pi / 2, np.pi / 2, 127)
+    # arms at y = -2.1 and 2.2 across the bar at x = 0, joined far above it
+    arm = np.linspace(-6, 6, 241)
+    U = prepared(np.concatenate([np.stack([0 * arm, 0 * arm - 2.1, arm], axis=1),
+                                 np.stack([0 * a, .05 + 2.15 * np.sin(a), 6 + 2.15 * np.cos(a)], axis=1),
+                                 np.stack([0 * arm, 0 * arm + 2.2, arm[::-1]], axis=1)]))
+    for X, Y, flip in ((bar, U, False), (U, bar, True)):
+        for stride in (1, 4):
+            pairs = contactSamples(X, Y, 2.5, stride)
+            where = sorted(round(float(U.points[i if flip else j][1]), 6) for i, j in pairs)
+            assert where == [-2.1, 2.2], (flip, stride, where)
+
+    several = lower = 0
+    worst = 0.0
+    rng = np.random.default_rng(3)
+    for label, tree in trees().items():
+        configs = randomConfigurations(tree, 3, seed=len(tree.Joints))
+        for flat in (False, True):
+            clearance, model, _ = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=flat)
+            q0 = model.get_q() + 1e-3 * rng.standard_normal(model.n_total)
+            reach = 3.0 * r
+            result, one = clearance.evaluate(q0, cutoff=reach, spots=reach), clearance.evaluate(q0, cutoff=reach)
+            assert one.spots is None
+            both = np.isfinite(result.clearance)
+            assert np.array_equal(both, np.isfinite(one.clearance))
+            gain = one.clearance[both] - result.clearance[both]
+            assert gain.min(initial=0) > -1e-9 and gain.max(initial=0) < GEOMETRY_TOL, (label, gain.min(), gain.max())
+            lower += int((gain > 1e-9).sum())
+            spots = result.spots
+            at = spots.configuration, spots.pair
+            assert np.all(spots.clearance >= result.clearance[at] - 1e-9), label
+            assert np.all(spots.clearance <= reach)
+            radii = np.array([sum(clearance.objects[k].radius for k in clearance.pairs[p]) for p in spots.pair])
+            assert np.allclose(np.linalg.norm(spots.pointsA - spots.pointsB, axis=1) - radii, spots.clearance)
+            apart = np.maximum(np.linalg.norm(spots.pointsA - result.pointsA[at], axis=1),
+                               np.linalg.norm(spots.pointsB - result.pointsB[at], axis=1))
+            assert np.all(apart > clearance.SPOT_APART_RADII * r)
+            several += len(spots.pair)
+            if flat or not len(spots.pair):
+                continue
+            eps = 1e-6
+            for col in rng.choice(model.n_total, 6, replace=False):
+                values = []
+                for sign in (1, -1):
+                    q = q0.copy()
+                    q[col] += sign * eps
+                    moved = clearance.evaluate(q, cutoff=reach + .1, spots=reach + .1)
+                    value = np.full(len(spots.pair), np.nan)
+                    for k, (c, p) in enumerate(zip(*at)):        # the same spot, by its points
+                        mine = np.nonzero((moved.spots.configuration == c) & (moved.spots.pair == p))[0]
+                        gap = (np.linalg.norm(moved.spots.pointsA[mine] - spots.pointsA[k], axis=1)
+                               + np.linalg.norm(moved.spots.pointsB[mine] - spots.pointsB[k], axis=1))
+                        if len(mine) and gap.min() < 1e-3:
+                            value[k] = moved.spots.clearance[mine[np.argmin(gap)]]
+                    values.append(value)
+                fd = (values[0] - values[1]) / (2 * eps)
+                seen = np.isfinite(fd)
+                assert seen.mean() > .9, (label, seen.mean())
+                error = np.abs(fd - spots.gradient[:, col])[seen] / (1 + np.abs(fd[seen]))
+                worst = max(worst, error.max())
+                assert error.max() < 1e-4, (label, col, error.max())
+    assert several > 0
+    return f"{several} other spots, {lower} pairs lower than their closest samples gave, max gradient error {worst:.1e}"
+
+
 if __name__ == '__main__':
     import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testSurfaceDistance, testTrueDistance, testCutoff, testRiskySet]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testSurfaceDistance, testTrueDistance, testCutoff, testRiskySet, testContactSpots]
     failed = 0
     for test in tests:
         start = time.time()

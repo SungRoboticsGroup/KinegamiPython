@@ -64,15 +64,18 @@ def variants():
                  riskyCut05=dict(riskyOnly=True, cutoff=0.5))
     was = dict(avoidStopping=(Patience(rtol=1e-6), ProjectedGradient(3e-3)))
     study = {**{k: {**v, **was} for k, v in pairs.items()}, **{'tol' if k == 'base' else k + 'Tol': {**v, **tol} for k, v in pairs.items()}}
-    return {**{k: dict(keepValid=False, **v) for k, v in study.items()},
-            'free': dict(keepValid=False), 'kept': dict(keepValid=True),
-            'alwaysFree': dict(keepValid=False, collisionCheck='always'),
-            'alwaysKept': dict(keepValid=True, collisionCheck='always')}
+    one = dict(allSpots=False)          # one contact spot per pair, as before 2026-12-24
+    return {**{k: dict(keepValid=False, **one, **v) for k, v in study.items()},
+            'free': dict(keepValid=False, **one), 'kept': dict(keepValid=True, **one),
+            'alwaysFree': dict(keepValid=False, collisionCheck='always', **one),
+            'alwaysKept': dict(keepValid=True, collisionCheck='always', **one),
+            'spots': dict(keepValid=True, allSpots=True),
+            'alwaysSpots': dict(keepValid=True, allSpots=True, collisionCheck='always')}
 
 
 NAMES = ['base', 'tol', 'cut1', 'cut05', 'risky', 'riskyCut05', 'cut1Tol', 'cut05Tol', 'riskyTol', 'riskyCut05Tol']
 NAMES += ['pin:' + v for v in NAMES]
-KEEP = ['free', 'kept', 'alwaysFree', 'alwaysKept']
+KEEP = ['free', 'kept', 'alwaysFree', 'alwaysKept', 'spots', 'alwaysSpots']
 
 
 def labelOf(seed, joints):
