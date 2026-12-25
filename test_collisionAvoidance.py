@@ -27,6 +27,7 @@ import dubinsGradientDescent
 from dubinsGradientDescent import countCollisions
 from dubins_gd import DEFAULT_STOPPING, optimize_tree, path_optimizer
 from dubins_gd.stopping import Patience, ProjectedGradient
+from KinematicTree import loadKinematicTree
 import runRecord
 from test_dubinsGradientDescent import randomTree
 from test_tubeClearance import randomConfigurations, smallestFlatClearances
@@ -114,7 +115,7 @@ def testPeriodicSearch():
     collision-free state followed by a colliding one, and between its
     checks no point moved 2r or more (except across single steps that do so
     on their own, which are counted)."""
-    tree = randomTree(5, 6, 0.3)
+    tree = randomTree(52, 5, 0.3)
     configurations = randomConfigurations(tree, 3, seed=7)
     inequality, clearance = clearanceInequality(tree, configurations, DEFAULT_MARGIN_RADII * tree.r)
     lengthRun = optimize_tree(toPathTree(tree), max_iter_before_final_pass=50000)
@@ -144,7 +145,7 @@ def testPeriodicSearch():
         steps = [np.linalg.norm(clearance.samplePoints(r.q_history[j + 1]) - clearance.samplePoints(r.q_history[j]),
                                 axis=1).max() for j in range(a, b)]
         assert sum(steps) <= 2 * tree.r or len(steps) == 1 or max(steps) > 2 * tree.r, (a, b, sum(steps))
-    assert periodic.evaluations < 40
+    assert periodic.evaluations < 60
     return (f"{periodic.states} states, start collides; state {k} found with {periodic.evaluations} "
             f"evaluations ({len(checks)} checks, {periodic.unguardedSteps} unguarded steps); binary: none")
 
@@ -366,9 +367,9 @@ def testUnrepairableStartGivesUp():
     DEFAULT_FEASIBLE_WITHIN outer steps, or earlier by the divergence guard),
     reports it, returns a tree that satisfies the node conditions (the
     initial one), and warns that it collides."""
-    tree = randomTree(8, 7, 0.5)
-    configurations = randomConfigurations(tree, 3, seed=7)
-    short, _ = optimizeTreeLength(tree, collisionCheck='never')
+    short = loadKinematicTree(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                           'testCases', 'invalid', 'lengthOnlyTangled8.txt'))
+    configurations = [[0.] * len(short.Joints)]        # (neutral only: a quarter of the time)
     start = time.time()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')

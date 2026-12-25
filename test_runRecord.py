@@ -145,9 +145,9 @@ def testKilledRiskySetResumes():
     """With riskyOnly the clearances depend on the states evaluated before:
     a collision-avoiding run cut off part way still ends exactly as the
     uninterrupted run, its risky set restored from the checkpoint."""
-    tree = randomTree(24, 4, 0.5)
+    tree = randomTree(27, 4, 0.5)
     configurations = randomConfigurations(tree, 1, seed=7)
-    _, run = optimizeTreeLength(tree, configurations=configurations, riskyOnly=True)
+    _, run = optimizeTreeLength(tree, configurations=configurations, riskyOnly=True, checkpointEvery=10)
     r = run.result
     out = []
     for share in (0.4, 0.8):
