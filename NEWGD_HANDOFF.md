@@ -1184,6 +1184,15 @@ fixes, on every valid start of the 2026-12-23 benchmark (73 trees, 40 chains) an
 - Of the 90 seeds drawn for the fresh cases, seed406 cannot be constructed (LinkCSC:
   "theta1 >= pi") and six trees start colliding (left out).
 
+## Can a tube pass through another within a step? (`passThroughStudy.py`, 2026-12-25; a measurement only)
+`keepValid` checks states, not the way between them.  For two parts of radius r to
+change sides unseen they must move at least 4r relative to each other in one step.
+Over the collision-avoiding steps of the 'adaptive' runs above (straight line in q,
+motion bounded by the parts' samples), the largest is 0.97 r in 99,791 steps on the
+benchmark and 1.03 r in 44,793 on the fresh cases.  So it happened in none of them.
+A rule refusing steps of 4r or more would exclude it always and would have changed
+nothing here.  Not added.
+
 ## A looser gradient tolerance (`toleranceStudy.py`, 2026-12-24)
 **Now the default: 5e-3** (`DEFAULT_AVOID_STOPPING`, the user's choice; 3e-3
 before; the length-only run keeps 3e-3).  `optimizeTreeLength(avoidStopping=...)`
@@ -1728,8 +1737,9 @@ In the order planned:
 10. **Guaranteed validity**: done (user, 2026-12-24: the construction gives a
    valid tree, and the descent should keep that, however rarely it matters);
    see "Valid in, valid out".  Not covered: configurations between those
-   given, and passing through between two valid states (it would take a limit
-   on each step's motion).
+   given, exceptions during the run ("Known issues"), and passing through between
+   two valid states: no step came near the 4r it takes, and a limit there would
+   exclude it ("Can a tube pass through another within a step?").
 11. **Repairing contacts together** in NewGD's inner loop: done ("Known issues").
 
 ## Environment
