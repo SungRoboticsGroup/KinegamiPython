@@ -1,0 +1,1533 @@
+{
+ "gimbalChain": [
+  {
+   "name": "gimbalChain300_4joints",
+   "seed": 300,
+   "length": 138.4603169893657,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain301_5joints",
+   "seed": 301,
+   "length": 218.35178434897716,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain302_6joints",
+   "seed": 302,
+   "length": 310.96187882767504,
+   "largestTurn": 96.2
+  },
+  {
+   "name": "gimbalChain303_7joints",
+   "seed": 303,
+   "length": 462.14897671124083,
+   "largestTurn": 113.3
+  },
+  {
+   "name": "gimbalChain304_8joints",
+   "seed": 304,
+   "length": 822.2425912910363,
+   "largestTurn": 92.2
+  },
+  {
+   "name": "gimbalChain305_4joints",
+   "seed": 305,
+   "length": 73.11937234494734,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain306_5joints",
+   "seed": 306,
+   "length": 155.81510500985775,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain307_6joints",
+   "seed": 307,
+   "length": 293.9056347740984,
+   "largestTurn": 93.7
+  },
+  {
+   "name": "gimbalChain308_7joints",
+   "seed": 308,
+   "length": 588.2930633145202,
+   "largestTurn": 95.6
+  },
+  {
+   "name": "gimbalChain309_8joints",
+   "seed": 309,
+   "length": 792.1181184632403,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain310_4joints",
+   "seed": 310,
+   "length": 109.32736049055545,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain311_5joints",
+   "seed": 311,
+   "length": 191.63522381067796,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain312_6joints",
+   "seed": 312,
+   "length": 253.57632401943204,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain313_7joints",
+   "seed": 313,
+   "length": 522.7375091966649,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain314_8joints",
+   "seed": 314,
+   "length": 1021.538587351507,
+   "largestTurn": 89.1
+  },
+  {
+   "name": "gimbalChain315_4joints",
+   "seed": 315,
+   "length": 75.00724196534257,
+   "largestTurn": 100.7
+  },
+  {
+   "name": "gimbalChain316_5joints",
+   "seed": 316,
+   "length": 190.68397175529051,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain317_6joints",
+   "seed": 317,
+   "length": 319.02221029416535,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain318_7joints",
+   "seed": 318,
+   "length": 667.1126277739261,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain319_8joints",
+   "seed": 319,
+   "length": 776.2642702397093,
+   "largestTurn": 100.0
+  },
+  {
+   "name": "gimbalChain320_4joints",
+   "seed": 320,
+   "length": 129.7915118098501,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain321_5joints",
+   "seed": 321,
+   "length": 155.63091145856637,
+   "largestTurn": 103.4
+  },
+  {
+   "name": "gimbalChain322_6joints",
+   "seed": 322,
+   "length": 309.9814526662574,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain323_7joints",
+   "seed": 323,
+   "length": 505.60859681921477,
+   "largestTurn": 112.5
+  },
+  {
+   "name": "gimbalChain324_8joints",
+   "seed": 324,
+   "length": 647.4012945428171,
+   "largestTurn": 111.3
+  },
+  {
+   "name": "gimbalChain325_4joints",
+   "seed": 325,
+   "length": 104.56856683255126,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain326_5joints",
+   "seed": 326,
+   "length": 267.8761090295392,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain327_6joints",
+   "seed": 327,
+   "length": 378.92054270935273,
+   "largestTurn": 96.6
+  },
+  {
+   "name": "gimbalChain328_7joints",
+   "seed": 328,
+   "length": 714.6812448028254,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain329_8joints",
+   "seed": 329,
+   "length": 796.4253203720862,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain330_4joints",
+   "seed": 330,
+   "length": 122.57836126210665,
+   "largestTurn": 102.1
+  },
+  {
+   "name": "gimbalChain331_5joints",
+   "seed": 331,
+   "length": 147.62764899271056,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain332_6joints",
+   "seed": 332,
+   "length": 301.9277530649134,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain333_7joints",
+   "seed": 333,
+   "length": 561.3072415854701,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain334_8joints",
+   "seed": 334,
+   "length": 733.3429246744552,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain335_4joints",
+   "seed": 335,
+   "length": 87.90571814419461,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain336_5joints",
+   "seed": 336,
+   "length": 265.64721496567194,
+   "largestTurn": 98.6
+  },
+  {
+   "name": "gimbalChain337_6joints",
+   "seed": 337,
+   "length": 199.57964303425925,
+   "largestTurn": 116.9
+  },
+  {
+   "name": "gimbalChain338_7joints",
+   "seed": 338,
+   "length": 401.9124094934442,
+   "largestTurn": 93.3
+  },
+  {
+   "name": "gimbalChain339_8joints",
+   "seed": 339,
+   "length": 425.00488047307147,
+   "largestTurn": 116.9
+  }
+ ],
+ "randomChain": [
+  {
+   "name": "randomChain600_4joints",
+   "seed": 600,
+   "length": 32.585543110996404,
+   "largestTurn": 167.0
+  },
+  {
+   "name": "randomChain601_5joints",
+   "seed": 601,
+   "length": 38.381162178226575,
+   "largestTurn": 162.2
+  },
+  {
+   "name": "randomChain602_6joints",
+   "seed": 602,
+   "length": 39.231037634111104,
+   "largestTurn": 167.8
+  },
+  {
+   "name": "randomChain603_7joints",
+   "seed": 603,
+   "length": 58.443929228097176,
+   "largestTurn": 169.2
+  },
+  {
+   "name": "randomChain604_8joints",
+   "seed": 604,
+   "length": 64.2167323897338,
+   "largestTurn": 165.4
+  },
+  {
+   "name": "randomChain605_4joints",
+   "seed": 605,
+   "length": 24.06776760074942,
+   "largestTurn": 146.3
+  },
+  {
+   "name": "randomChain606_5joints",
+   "seed": 606,
+   "length": 32.12778902676857,
+   "largestTurn": 165.7
+  },
+  {
+   "name": "randomChain607_6joints",
+   "seed": 607,
+   "length": 40.00874115366538,
+   "largestTurn": 164.5
+  },
+  {
+   "name": "randomChain608_7joints",
+   "seed": 608,
+   "length": 56.35303813383072,
+   "largestTurn": 135.1
+  },
+  {
+   "name": "randomChain609_8joints",
+   "seed": 609,
+   "length": 52.546783985857985,
+   "largestTurn": 137.3
+  },
+  {
+   "name": "randomChain610_4joints",
+   "seed": 610,
+   "length": 29.132011892545847,
+   "largestTurn": 168.2
+  },
+  {
+   "name": "randomChain611_5joints",
+   "seed": 611,
+   "length": 33.075570841068455,
+   "largestTurn": 171.6
+  },
+  {
+   "name": "randomChain612_6joints",
+   "seed": 612,
+   "length": 50.33598532197806,
+   "largestTurn": 171.3
+  },
+  {
+   "name": "randomChain613_7joints",
+   "seed": 613,
+   "length": 50.372510966825494,
+   "largestTurn": 150.9
+  },
+  {
+   "name": "randomChain614_8joints",
+   "seed": 614,
+   "length": 51.897286426178866,
+   "largestTurn": 173.5
+  },
+  {
+   "name": "randomChain615_4joints",
+   "seed": 615,
+   "length": 20.71631831757307,
+   "largestTurn": 145.6
+  },
+  {
+   "name": "randomChain616_5joints",
+   "seed": 616,
+   "length": 28.02550775237938,
+   "largestTurn": 171.3
+  },
+  {
+   "name": "randomChain617_6joints",
+   "seed": 617,
+   "length": 43.62379191914427,
+   "largestTurn": 175.0
+  },
+  {
+   "name": "randomChain618_7joints",
+   "seed": 618,
+   "length": 52.674381955140646,
+   "largestTurn": 165.0
+  },
+  {
+   "name": "randomChain619_8joints",
+   "seed": 619,
+   "length": 51.44848659922149,
+   "largestTurn": 172.1
+  },
+  {
+   "name": "randomChain620_4joints",
+   "seed": 620,
+   "length": 26.726154812391364,
+   "largestTurn": 167.2
+  },
+  {
+   "name": "randomChain621_5joints",
+   "seed": 621,
+   "length": 33.28846417221094,
+   "largestTurn": 175.8
+  },
+  {
+   "name": "randomChain622_6joints",
+   "seed": 622,
+   "length": 36.52218712176504,
+   "largestTurn": 168.1
+  },
+  {
+   "name": "randomChain623_7joints",
+   "seed": 623,
+   "length": 46.385893744524594,
+   "largestTurn": 162.5
+  },
+  {
+   "name": "randomChain624_8joints",
+   "seed": 624,
+   "length": 52.324075821173864,
+   "largestTurn": 179.3
+  },
+  {
+   "name": "randomChain625_4joints",
+   "seed": 625,
+   "length": 28.941538095721338,
+   "largestTurn": 153.5
+  },
+  {
+   "name": "randomChain626_5joints",
+   "seed": 626,
+   "length": 34.09830861791443,
+   "largestTurn": 157.9
+  },
+  {
+   "name": "randomChain627_6joints",
+   "seed": 627,
+   "length": 36.95133776608829,
+   "largestTurn": 172.3
+  },
+  {
+   "name": "randomChain628_7joints",
+   "seed": 628,
+   "length": 50.93311794533922,
+   "largestTurn": 154.8
+  },
+  {
+   "name": "randomChain629_8joints",
+   "seed": 629,
+   "length": 48.01448259793245,
+   "largestTurn": 163.0
+  },
+  {
+   "name": "randomChain630_4joints",
+   "seed": 630,
+   "length": 26.426272314702672,
+   "largestTurn": 158.0
+  },
+  {
+   "name": "randomChain631_5joints",
+   "seed": 631,
+   "length": 27.05592575234128,
+   "largestTurn": 140.2
+  },
+  {
+   "name": "randomChain632_6joints",
+   "seed": 632,
+   "length": 37.13673089107659,
+   "largestTurn": 156.8
+  },
+  {
+   "name": "randomChain633_7joints",
+   "seed": 633,
+   "length": 42.47868616715702,
+   "largestTurn": 163.0
+  },
+  {
+   "name": "randomChain634_8joints",
+   "seed": 634,
+   "length": 54.94854659570227,
+   "largestTurn": 175.3
+  },
+  {
+   "name": "randomChain635_4joints",
+   "seed": 635,
+   "length": 29.513383862204456,
+   "largestTurn": 154.9
+  },
+  {
+   "name": "randomChain636_5joints",
+   "seed": 636,
+   "length": 40.924014207623294,
+   "largestTurn": 167.9
+  },
+  {
+   "name": "randomChain637_6joints",
+   "seed": 637,
+   "length": 42.289266278767954,
+   "largestTurn": 174.2
+  },
+  {
+   "name": "randomChain638_7joints",
+   "seed": 638,
+   "length": 57.218764022088465,
+   "largestTurn": 164.7
+  },
+  {
+   "name": "randomChain640_4joints",
+   "seed": 640,
+   "length": 17.8745409582434,
+   "largestTurn": 152.6
+  }
+ ],
+ "wafrNeutral": [
+  {
+   "name": "wafrNeutral200_8joints",
+   "seed": 200,
+   "length": 506.3978556071177,
+   "largestTurn": 149.3
+  },
+  {
+   "name": "wafrNeutral201_9joints",
+   "seed": 201,
+   "length": 759.8290634185255,
+   "largestTurn": 165.7
+  },
+  {
+   "name": "wafrNeutral202_10joints",
+   "seed": 202,
+   "length": 1343.5023675390871,
+   "largestTurn": 144.5
+  },
+  {
+   "name": "wafrNeutral203_4joints",
+   "seed": 203,
+   "length": 68.62145034273225,
+   "largestTurn": 137.1
+  },
+  {
+   "name": "wafrNeutral204_5joints",
+   "seed": 204,
+   "length": 108.4006536616138,
+   "largestTurn": 122.4
+  },
+  {
+   "name": "wafrNeutral205_6joints",
+   "seed": 205,
+   "length": 320.31668433996145,
+   "largestTurn": 141.8
+  },
+  {
+   "name": "wafrNeutral206_7joints",
+   "seed": 206,
+   "length": 405.8616705245172,
+   "largestTurn": 148.6
+  },
+  {
+   "name": "wafrNeutral207_8joints",
+   "seed": 207,
+   "length": 1073.228490265625,
+   "largestTurn": 134.8
+  },
+  {
+   "name": "wafrNeutral208_9joints",
+   "seed": 208,
+   "length": 873.1307328318351,
+   "largestTurn": 161.1
+  },
+  {
+   "name": "wafrNeutral209_10joints",
+   "seed": 209,
+   "length": 836.5463679829763,
+   "largestTurn": 127.5
+  },
+  {
+   "name": "wafrNeutral210_4joints",
+   "seed": 210,
+   "length": 140.5713201134375,
+   "largestTurn": 86.6
+  },
+  {
+   "name": "wafrNeutral211_5joints",
+   "seed": 211,
+   "length": 281.08131103206114,
+   "largestTurn": 150.1
+  },
+  {
+   "name": "wafrNeutral212_6joints",
+   "seed": 212,
+   "length": 255.90279444163932,
+   "largestTurn": 132.2
+  },
+  {
+   "name": "wafrNeutral213_7joints",
+   "seed": 213,
+   "length": 371.42623008564806,
+   "largestTurn": 113.3
+  },
+  {
+   "name": "wafrNeutral214_8joints",
+   "seed": 214,
+   "length": 484.0077413278829,
+   "largestTurn": 140.1
+  },
+  {
+   "name": "wafrNeutral215_9joints",
+   "seed": 215,
+   "length": 1091.2342807478276,
+   "largestTurn": 146.1
+  },
+  {
+   "name": "wafrNeutral216_10joints",
+   "seed": 216,
+   "length": 1572.460227639528,
+   "largestTurn": 123.7
+  },
+  {
+   "name": "wafrNeutral217_4joints",
+   "seed": 217,
+   "length": 112.24587312042897,
+   "largestTurn": 136.0
+  },
+  {
+   "name": "wafrNeutral218_5joints",
+   "seed": 218,
+   "length": 100.47433454624698,
+   "largestTurn": 130.1
+  },
+  {
+   "name": "wafrNeutral219_6joints",
+   "seed": 219,
+   "length": 131.01357620751588,
+   "largestTurn": 141.6
+  },
+  {
+   "name": "wafrNeutral220_7joints",
+   "seed": 220,
+   "length": 390.2376244227059,
+   "largestTurn": 147.9
+  },
+  {
+   "name": "wafrNeutral221_8joints",
+   "seed": 221,
+   "length": 1151.316664821027,
+   "largestTurn": 162.4
+  },
+  {
+   "name": "wafrNeutral222_9joints",
+   "seed": 222,
+   "length": 998.7044857370457,
+   "largestTurn": 160.2
+  },
+  {
+   "name": "wafrNeutral223_10joints",
+   "seed": 223,
+   "length": 1480.6658113776373,
+   "largestTurn": 137.7
+  },
+  {
+   "name": "wafrNeutral224_4joints",
+   "seed": 224,
+   "length": 33.17455344933708,
+   "largestTurn": 132.1
+  },
+  {
+   "name": "wafrNeutral225_5joints",
+   "seed": 225,
+   "length": 59.95904914064269,
+   "largestTurn": 128.6
+  },
+  {
+   "name": "wafrNeutral226_6joints",
+   "seed": 226,
+   "length": 183.5978174752979,
+   "largestTurn": 115.8
+  },
+  {
+   "name": "wafrNeutral227_7joints",
+   "seed": 227,
+   "length": 283.1475245388318,
+   "largestTurn": 137.4
+  },
+  {
+   "name": "wafrNeutral228_8joints",
+   "seed": 228,
+   "length": 361.59103131598226,
+   "largestTurn": 137.0
+  },
+  {
+   "name": "wafrNeutral229_9joints",
+   "seed": 229,
+   "length": 1141.8036769493158,
+   "largestTurn": 122.1
+  },
+  {
+   "name": "wafrNeutral230_10joints",
+   "seed": 230,
+   "length": 612.2780348320557,
+   "largestTurn": 152.5
+  },
+  {
+   "name": "wafrNeutral231_4joints",
+   "seed": 231,
+   "length": 183.24338846888202,
+   "largestTurn": 144.6
+  },
+  {
+   "name": "wafrNeutral232_5joints",
+   "seed": 232,
+   "length": 127.84309385439136,
+   "largestTurn": 120.5
+  },
+  {
+   "name": "wafrNeutral233_6joints",
+   "seed": 233,
+   "length": 116.38213224513565,
+   "largestTurn": 142.7
+  },
+  {
+   "name": "wafrNeutral234_7joints",
+   "seed": 234,
+   "length": 462.87700635026584,
+   "largestTurn": 152.1
+  },
+  {
+   "name": "wafrNeutral235_8joints",
+   "seed": 235,
+   "length": 323.8098992529859,
+   "largestTurn": 135.7
+  },
+  {
+   "name": "wafrNeutral236_9joints",
+   "seed": 236,
+   "length": 1105.1792414555748,
+   "largestTurn": 151.8
+  },
+  {
+   "name": "wafrNeutral237_10joints",
+   "seed": 237,
+   "length": 1044.1595235298812,
+   "largestTurn": 140.2
+  },
+  {
+   "name": "wafrNeutral238_4joints",
+   "seed": 238,
+   "length": 78.61030907563091,
+   "largestTurn": 134.1
+  },
+  {
+   "name": "wafrNeutral239_5joints",
+   "seed": 239,
+   "length": 64.77496749310812,
+   "largestTurn": 126.2
+  }
+ ],
+ "wafrTree": [
+  {
+   "name": "wafrTree200_8joints",
+   "seed": 200,
+   "length": 506.3978556071177,
+   "largestTurn": 149.3
+  },
+  {
+   "name": "wafrTree201_9joints",
+   "seed": 201,
+   "length": 759.8290634185255,
+   "largestTurn": 165.7
+  },
+  {
+   "name": "wafrTree203_4joints",
+   "seed": 203,
+   "length": 68.62145034273225,
+   "largestTurn": 137.1
+  },
+  {
+   "name": "wafrTree205_6joints",
+   "seed": 205,
+   "length": 320.31668433996145,
+   "largestTurn": 141.8
+  },
+  {
+   "name": "wafrTree206_7joints",
+   "seed": 206,
+   "length": 405.8616705245172,
+   "largestTurn": 148.6
+  },
+  {
+   "name": "wafrTree207_8joints",
+   "seed": 207,
+   "length": 1073.228490265625,
+   "largestTurn": 134.8
+  },
+  {
+   "name": "wafrTree208_9joints",
+   "seed": 208,
+   "length": 873.1307328318351,
+   "largestTurn": 161.1
+  },
+  {
+   "name": "wafrTree209_10joints",
+   "seed": 209,
+   "length": 836.5463679829763,
+   "largestTurn": 127.5
+  },
+  {
+   "name": "wafrTree210_4joints",
+   "seed": 210,
+   "length": 140.5713201134375,
+   "largestTurn": 86.6
+  },
+  {
+   "name": "wafrTree211_5joints",
+   "seed": 211,
+   "length": 281.08131103206114,
+   "largestTurn": 150.1
+  },
+  {
+   "name": "wafrTree212_6joints",
+   "seed": 212,
+   "length": 255.90279444163932,
+   "largestTurn": 132.2
+  },
+  {
+   "name": "wafrTree213_7joints",
+   "seed": 213,
+   "length": 371.42623008564806,
+   "largestTurn": 113.3
+  },
+  {
+   "name": "wafrTree214_8joints",
+   "seed": 214,
+   "length": 484.0077413278829,
+   "largestTurn": 140.1
+  },
+  {
+   "name": "wafrTree215_9joints",
+   "seed": 215,
+   "length": 1091.2342807478276,
+   "largestTurn": 146.1
+  },
+  {
+   "name": "wafrTree216_10joints",
+   "seed": 216,
+   "length": 1572.460227639528,
+   "largestTurn": 123.7
+  },
+  {
+   "name": "wafrTree217_4joints",
+   "seed": 217,
+   "length": 112.24587312042897,
+   "largestTurn": 136.0
+  },
+  {
+   "name": "wafrTree218_5joints",
+   "seed": 218,
+   "length": 100.47433454624698,
+   "largestTurn": 130.1
+  },
+  {
+   "name": "wafrTree219_6joints",
+   "seed": 219,
+   "length": 131.01357620751588,
+   "largestTurn": 141.6
+  },
+  {
+   "name": "wafrTree220_7joints",
+   "seed": 220,
+   "length": 390.2376244227059,
+   "largestTurn": 147.9
+  },
+  {
+   "name": "wafrTree222_9joints",
+   "seed": 222,
+   "length": 998.7044857370457,
+   "largestTurn": 160.2
+  },
+  {
+   "name": "wafrTree224_4joints",
+   "seed": 224,
+   "length": 33.17455344933708,
+   "largestTurn": 132.1
+  },
+  {
+   "name": "wafrTree225_5joints",
+   "seed": 225,
+   "length": 59.95904914064269,
+   "largestTurn": 128.6
+  },
+  {
+   "name": "wafrTree226_6joints",
+   "seed": 226,
+   "length": 183.5978174752979,
+   "largestTurn": 115.8
+  },
+  {
+   "name": "wafrTree227_7joints",
+   "seed": 227,
+   "length": 283.1475245388318,
+   "largestTurn": 137.4
+  },
+  {
+   "name": "wafrTree228_8joints",
+   "seed": 228,
+   "length": 361.59103131598226,
+   "largestTurn": 137.0
+  },
+  {
+   "name": "wafrTree229_9joints",
+   "seed": 229,
+   "length": 1141.8036769493158,
+   "largestTurn": 122.1
+  },
+  {
+   "name": "wafrTree231_4joints",
+   "seed": 231,
+   "length": 183.24338846888202,
+   "largestTurn": 144.6
+  },
+  {
+   "name": "wafrTree232_5joints",
+   "seed": 232,
+   "length": 127.84309385439136,
+   "largestTurn": 120.5
+  },
+  {
+   "name": "wafrTree233_6joints",
+   "seed": 233,
+   "length": 116.38213224513565,
+   "largestTurn": 142.7
+  },
+  {
+   "name": "wafrTree234_7joints",
+   "seed": 234,
+   "length": 462.87700635026584,
+   "largestTurn": 152.1
+  },
+  {
+   "name": "wafrTree235_8joints",
+   "seed": 235,
+   "length": 323.8098992529859,
+   "largestTurn": 135.7
+  },
+  {
+   "name": "wafrTree236_9joints",
+   "seed": 236,
+   "length": 1105.1792414555748,
+   "largestTurn": 151.8
+  },
+  {
+   "name": "wafrTree238_4joints",
+   "seed": 238,
+   "length": 78.61030907563091,
+   "largestTurn": 134.1
+  },
+  {
+   "name": "wafrTree239_5joints",
+   "seed": 239,
+   "length": 64.77496749310812,
+   "largestTurn": 126.2
+  },
+  {
+   "name": "wafrTree240_6joints",
+   "seed": 240,
+   "length": 288.2030028462973,
+   "largestTurn": 125.7
+  },
+  {
+   "name": "wafrTree244_10joints",
+   "seed": 244,
+   "length": 644.1781223931677,
+   "largestTurn": 159.6
+  },
+  {
+   "name": "wafrTree245_4joints",
+   "seed": 245,
+   "length": 166.12889299579962,
+   "largestTurn": 140.1
+  },
+  {
+   "name": "wafrTree246_5joints",
+   "seed": 246,
+   "length": 139.3522144621562,
+   "largestTurn": 102.4
+  },
+  {
+   "name": "wafrTree247_6joints",
+   "seed": 247,
+   "length": 199.61088021260787,
+   "largestTurn": 117.1
+  },
+  {
+   "name": "wafrTree248_7joints",
+   "seed": 248,
+   "length": 458.58485627864644,
+   "largestTurn": 151.7
+  }
+ ],
+ "randomTree": [
+  {
+   "name": "randomTree700_4joints",
+   "seed": 700,
+   "length": 33.59963546887798,
+   "largestTurn": 155.7
+  },
+  {
+   "name": "randomTree701_5joints",
+   "seed": 701,
+   "length": 43.93237181149593,
+   "largestTurn": 170.2
+  },
+  {
+   "name": "randomTree702_6joints",
+   "seed": 702,
+   "length": 44.00027206808604,
+   "largestTurn": 163.9
+  },
+  {
+   "name": "randomTree703_7joints",
+   "seed": 703,
+   "length": 62.946470198129454,
+   "largestTurn": 157.6
+  },
+  {
+   "name": "randomTree704_8joints",
+   "seed": 704,
+   "length": 61.53085254283245,
+   "largestTurn": 163.3
+  },
+  {
+   "name": "randomTree706_10joints",
+   "seed": 706,
+   "length": 79.40805418068294,
+   "largestTurn": 178.0
+  },
+  {
+   "name": "randomTree707_4joints",
+   "seed": 707,
+   "length": 29.55121826061453,
+   "largestTurn": 153.6
+  },
+  {
+   "name": "randomTree708_5joints",
+   "seed": 708,
+   "length": 37.01337385913664,
+   "largestTurn": 156.1
+  },
+  {
+   "name": "randomTree709_6joints",
+   "seed": 709,
+   "length": 40.727175594810596,
+   "largestTurn": 176.6
+  },
+  {
+   "name": "randomTree710_7joints",
+   "seed": 710,
+   "length": 45.22530747383274,
+   "largestTurn": 130.3
+  },
+  {
+   "name": "randomTree711_8joints",
+   "seed": 711,
+   "length": 69.95177230657285,
+   "largestTurn": 168.9
+  },
+  {
+   "name": "randomTree712_9joints",
+   "seed": 712,
+   "length": 49.82023977910312,
+   "largestTurn": 160.8
+  },
+  {
+   "name": "randomTree713_10joints",
+   "seed": 713,
+   "length": 75.47376193692823,
+   "largestTurn": 159.2
+  },
+  {
+   "name": "randomTree714_4joints",
+   "seed": 714,
+   "length": 21.491557424320995,
+   "largestTurn": 161.8
+  },
+  {
+   "name": "randomTree715_5joints",
+   "seed": 715,
+   "length": 31.40655733247971,
+   "largestTurn": 178.6
+  },
+  {
+   "name": "randomTree716_6joints",
+   "seed": 716,
+   "length": 38.82876265095373,
+   "largestTurn": 174.4
+  },
+  {
+   "name": "randomTree717_7joints",
+   "seed": 717,
+   "length": 50.09815386128907,
+   "largestTurn": 163.3
+  },
+  {
+   "name": "randomTree718_8joints",
+   "seed": 718,
+   "length": 50.02860165882394,
+   "largestTurn": 169.6
+  },
+  {
+   "name": "randomTree721_4joints",
+   "seed": 721,
+   "length": 17.767385310854404,
+   "largestTurn": 148.0
+  },
+  {
+   "name": "randomTree722_5joints",
+   "seed": 722,
+   "length": 40.10800510635828,
+   "largestTurn": 153.4
+  },
+  {
+   "name": "randomTree723_6joints",
+   "seed": 723,
+   "length": 51.80536112211313,
+   "largestTurn": 175.8
+  },
+  {
+   "name": "randomTree724_7joints",
+   "seed": 724,
+   "length": 50.926070415055605,
+   "largestTurn": 157.2
+  },
+  {
+   "name": "randomTree725_8joints",
+   "seed": 725,
+   "length": 61.688331659742104,
+   "largestTurn": 171.9
+  },
+  {
+   "name": "randomTree726_9joints",
+   "seed": 726,
+   "length": 65.82649460255402,
+   "largestTurn": 157.0
+  },
+  {
+   "name": "randomTree727_10joints",
+   "seed": 727,
+   "length": 95.82042695473173,
+   "largestTurn": 171.8
+  },
+  {
+   "name": "randomTree728_4joints",
+   "seed": 728,
+   "length": 25.716256485998894,
+   "largestTurn": 152.1
+  },
+  {
+   "name": "randomTree729_5joints",
+   "seed": 729,
+   "length": 39.648941022847005,
+   "largestTurn": 156.0
+  },
+  {
+   "name": "randomTree730_6joints",
+   "seed": 730,
+   "length": 47.25323274459556,
+   "largestTurn": 143.4
+  },
+  {
+   "name": "randomTree731_7joints",
+   "seed": 731,
+   "length": 46.723927912052865,
+   "largestTurn": 133.2
+  },
+  {
+   "name": "randomTree732_8joints",
+   "seed": 732,
+   "length": 58.52469464332425,
+   "largestTurn": 168.0
+  },
+  {
+   "name": "randomTree733_9joints",
+   "seed": 733,
+   "length": 53.322457922324574,
+   "largestTurn": 173.2
+  },
+  {
+   "name": "randomTree735_4joints",
+   "seed": 735,
+   "length": 17.0749239522451,
+   "largestTurn": 98.3
+  },
+  {
+   "name": "randomTree736_5joints",
+   "seed": 736,
+   "length": 29.982925334898724,
+   "largestTurn": 156.5
+  },
+  {
+   "name": "randomTree737_6joints",
+   "seed": 737,
+   "length": 42.34645981009429,
+   "largestTurn": 156.3
+  },
+  {
+   "name": "randomTree738_7joints",
+   "seed": 738,
+   "length": 51.577222611906826,
+   "largestTurn": 157.4
+  },
+  {
+   "name": "randomTree739_8joints",
+   "seed": 739,
+   "length": 90.79047173607788,
+   "largestTurn": 174.4
+  },
+  {
+   "name": "randomTree740_9joints",
+   "seed": 740,
+   "length": 66.23751229713311,
+   "largestTurn": 170.7
+  },
+  {
+   "name": "randomTree741_10joints",
+   "seed": 741,
+   "length": 59.37583326186334,
+   "largestTurn": 158.1
+  },
+  {
+   "name": "randomTree742_4joints",
+   "seed": 742,
+   "length": 25.43352541523189,
+   "largestTurn": 165.5
+  },
+  {
+   "name": "randomTree743_5joints",
+   "seed": 743,
+   "length": 27.88313987789051,
+   "largestTurn": 166.3
+  }
+ ],
+ "invalid": [
+  {
+   "name": "invalid-wafrTree202_10joints",
+   "from": "wafrTree",
+   "seed": 202,
+   "length": 1343.5023675390871,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-wafrTree204_5joints",
+   "from": "wafrTree",
+   "seed": 204,
+   "length": 108.4006536616138,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-wafrTree221_8joints",
+   "from": "wafrTree",
+   "seed": 221,
+   "length": 1151.316664821027,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-wafrTree223_10joints",
+   "from": "wafrTree",
+   "seed": 223,
+   "length": 1480.6658113776373,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-wafrTree230_10joints",
+   "from": "wafrTree",
+   "seed": 230,
+   "length": 612.2780348320557,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-wafrTree237_10joints",
+   "from": "wafrTree",
+   "seed": 237,
+   "length": 1044.1595235298812,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-wafrTree241_7joints",
+   "from": "wafrTree",
+   "seed": 241,
+   "length": 238.31223998213991,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-wafrTree242_8joints",
+   "from": "wafrTree",
+   "seed": 242,
+   "length": 307.00993556148075,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-wafrTree243_9joints",
+   "from": "wafrTree",
+   "seed": 243,
+   "length": 766.0032778618149,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-chain800_4joints",
+   "from": "placement",
+   "seed": 800,
+   "joints": 4,
+   "branching": 0.0,
+   "length": 25.2846127812695,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-chain801_5joints",
+   "from": "placement",
+   "seed": 801,
+   "joints": 5,
+   "branching": 0.0,
+   "length": 28.619355764286404,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-chain802_6joints",
+   "from": "placement",
+   "seed": 802,
+   "joints": 6,
+   "branching": 0.0,
+   "length": 43.68410987142977,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-chain803_7joints",
+   "from": "placement",
+   "seed": 803,
+   "joints": 7,
+   "branching": 0.0,
+   "length": null,
+   "labels": [
+    "turn of pi or more"
+   ]
+  },
+  {
+   "name": "invalid-chain804_4joints",
+   "from": "placement",
+   "seed": 804,
+   "joints": 4,
+   "branching": 0.0,
+   "length": null,
+   "labels": [
+    "turn of pi or more"
+   ]
+  },
+  {
+   "name": "invalid-chain805_5joints",
+   "from": "placement",
+   "seed": 805,
+   "joints": 5,
+   "branching": 0.0,
+   "length": null,
+   "labels": [
+    "turn of pi or more"
+   ]
+  },
+  {
+   "name": "invalid-chain832_4joints",
+   "from": "placement",
+   "seed": 832,
+   "joints": 4,
+   "branching": 0.0,
+   "length": 31.336305656273957,
+   "labels": [
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-tree800_4joints",
+   "from": "placement",
+   "seed": 800,
+   "joints": 4,
+   "branching": 0.5,
+   "length": 25.2846127812695,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-tree801_5joints",
+   "from": "placement",
+   "seed": 801,
+   "joints": 5,
+   "branching": 0.5,
+   "length": null,
+   "labels": [
+    "turn of pi or more"
+   ]
+  },
+  {
+   "name": "invalid-tree802_6joints",
+   "from": "placement",
+   "seed": 802,
+   "joints": 6,
+   "branching": 0.5,
+   "length": 44.72196780594803,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-tree803_7joints",
+   "from": "placement",
+   "seed": 803,
+   "joints": 7,
+   "branching": 0.5,
+   "length": null,
+   "labels": [
+    "turn of pi or more"
+   ]
+  },
+  {
+   "name": "invalid-tree804_4joints",
+   "from": "placement",
+   "seed": 804,
+   "joints": 4,
+   "branching": 0.5,
+   "length": null,
+   "labels": [
+    "turn of pi or more"
+   ]
+  },
+  {
+   "name": "invalid-tree806_6joints",
+   "from": "placement",
+   "seed": 806,
+   "joints": 6,
+   "branching": 0.5,
+   "length": 61.4062291130326,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-offAxis338_7joints",
+   "from": "gimbalChain",
+   "seed": 338,
+   "q": "offAxis_gimbalChain338.json",
+   "length": 401.9124094934442,
+   "labels": [
+    "joints off their axes"
+   ],
+   "note": "state 7 of the default length-only descent, node error 0.023"
+  },
+  {
+   "name": "invalid-offAxis302_6joints",
+   "from": "gimbalChain",
+   "seed": 302,
+   "q": "offAxis_gimbalChain302.json",
+   "length": 310.96187882767504,
+   "labels": [
+    "joints off their axes"
+   ],
+   "note": "state 2 of a length-only descent with step_size=4, max_inner_iter=1, node error 56.18"
+  },
+  {
+   "name": "invalid-offAxis203_4joints",
+   "from": "wafrTree",
+   "seed": 203,
+   "q": "offAxis_wafrTree203.json",
+   "length": 68.62143985229116,
+   "labels": [
+    "joints off their axes"
+   ],
+   "note": "state 1 of a length-only descent with step_size=4, max_inner_iter=1, node error 0.89"
+  },
+  {
+   "name": "invalid-wafrBeforeFix230_10joints",
+   "from": "file",
+   "file": "wafrBeforeFix230.txt",
+   "length": 615.82275063046,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ],
+   "note": "made by the WAFR construction before its fix of 2026-12-25"
+  },
+  {
+   "name": "invalid-wafrBeforeFix243_9joints",
+   "from": "file",
+   "file": "wafrBeforeFix243.txt",
+   "length": 765.6410423505715,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ],
+   "note": "made by the WAFR construction before its fix of 2026-12-25"
+  },
+  {
+   "name": "invalid-wafrBeforeFix249_8joints",
+   "from": "file",
+   "file": "wafrBeforeFix249.txt",
+   "length": 659.9889068565848,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ],
+   "note": "made by the WAFR construction before its fix of 2026-12-25"
+  },
+  {
+   "name": "invalid-wafrBeforeFix418_9joints",
+   "from": "file",
+   "file": "wafrBeforeFix418.txt",
+   "length": 772.3680421471792,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations"
+   ],
+   "note": "made by the WAFR construction before its fix of 2026-12-25"
+  },
+  {
+   "name": "invalid-lengthOnlyTangled8_7joints",
+   "from": "file",
+   "file": "lengthOnlyTangled8.txt",
+   "length": 27.31787029389952,
+   "labels": [
+    "tubes pass through each other",
+    "collides in neutral",
+    "collides in other configurations"
+   ],
+   "note": "length-only result; no descent from it becomes feasible"
+  }
+ ]
+}

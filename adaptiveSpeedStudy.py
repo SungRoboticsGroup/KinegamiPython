@@ -17,7 +17,9 @@ Variants (all optimizeTreeLength(collisionCheck='adaptive'), VARIANTS below):
 Trees and configurations are the 2026-12-23 benchmark's (current + 3 random).
 The suites: 'valid' (starts without collisions; conclusions rest on it),
 'wider' (31 more valid starts) and 'colliding', which is never pooled with
-the others.
+the others.  Or a category of testCases.py: gimbalChain, randomChain, wafrNeutral,
+wafrTree, randomTree, invalid.  (Seeds' trees changed on 2026-12-25 with the fix of
+the WAFR construction; gimbal chains did not.)
 
 Cases and variants run in one shuffled order, one process per run, so that all
 see the same load.  Each result is checked on the rebuilt tree
@@ -76,6 +78,28 @@ SUITES['freshTrees'] = [case(s) for s in FRESH_TREES]
 SUITES['freshChains'] = [case(s) for s in range(500, 520)]
 
 
+CATEGORIES = ('gimbalChain', 'randomChain', 'wafrNeutral', 'wafrTree', 'randomTree', 'invalid')
+
+
+def suite(name):
+    """The suite's cases: (seed, joints), or a name of testCases.py."""
+    if name in CATEGORIES:
+        import testCases
+        return [e['name'] for e in testCases.manifest()[name] if e['length'] is not None]
+    return SUITES[name]
+
+
+def makeCase(c):
+    """(tree, configurations, q_initial) of a suite's case."""
+    if isinstance(c, str):
+        import testCases
+        case = testCases.load(c)
+        return case.tree, case.configurations, case.q_initial
+    from benchmarkCollisionAvoidance import makeTree
+    chain = isChain(c[0])               # (its joint ranges, which seeds and branching depend on)
+    return *makeTree(c[0], (4, 8) if chain else (4, 10), chain), None
+
+
 def variants():
     from dubins_gd.stopping import Patience, ProjectedGradient
     tol = dict(avoidStopping=(Patience(rtol=1e-6), ProjectedGradient(1e-2)))
@@ -101,7 +125,10 @@ NAMES += ['pin:' + v for v in NAMES]
 KEEP = ['free', 'kept', 'alwaysFree', 'alwaysKept', 'spots', 'spotsTol3', 'stagedSpots', 'alwaysSpots']
 
 
-def labelOf(seed, joints):
+def labelOf(c):
+    if isinstance(c, str):
+        return c
+    seed, joints = c
     return f"{'chain' if isChain(seed) else 'seed'}{seed}_{joints}joints"
 
 
@@ -177,15 +204,15 @@ class Watch:
 
 
 def runCase(job):
-    seed, joints, variant, suite, out, limit = job
+    c, variant, suite, out, limit = job
     warnings.simplefilter('ignore')
-    from benchmarkCollisionAvoidance import makeTree, measure
+    from benchmarkCollisionAvoidance import measure
     from dubinsGradientDescent import DEFAULT_MAX_VIOLATION_RADII, optimizeTreeLength
     from dubins_gd import recording
-    chain = isChain(seed)
-    label = labelOf(seed, joints)
+    label = labelOf(c)
+    seed, joints = (None, int(label.split('_')[1][:-6])) if isinstance(c, str) else c
     folder = os.path.join(out, 'runs', f"{label}_{variant.replace(':', '_')}")
-    record = dict(seed=seed, label=label, joints=joints, kind='chain' if chain else 'tree', suite=suite,
+    record = dict(seed=seed, label=label, joints=joints, kind='chain' if 'chain' in label.lower() else 'tree', suite=suite,
                   variant=variant, record=folder)
     watch = Watch(DEFAULT_MAX_VIOLATION_RADII)
 
@@ -193,8 +220,7 @@ def runCase(job):
         raise Timeout
     signal.signal(signal.SIGALRM, expired)
     try:
-        # (benchmarkCollisionAvoidance's joint ranges, which seeds and branching depend on)
-        tree, configurations = makeTree(seed, (4, 8) if chain else (4, 10), chain)
+        tree, configurations, q = makeCase(c)
         if os.path.isdir(folder):           # a run of this study cut off: resuming it would mistime it
             shutil.rmtree(folder)
         signal.alarm(limit)
@@ -206,7 +232,8 @@ def runCase(job):
             seconds = info.pop('seconds')
             record.update(info, cpuSeconds=time.process_time() - cpu)
         else:
-            result, run = optimizeTreeLength(tree, configurations=configurations, record=folder, **variants()[variant])
+            result, run = optimizeTreeLength(tree, configurations=configurations, record=folder,
+                                             **({} if q is None else dict(q_initial=q)), **variants()[variant])
             signal.alarm(0)
             seconds = time.time() - began - run.recordingSeconds - run.verifySeconds
             record.update(cpuSeconds=run.cpu_seconds, rejected=run.result.n_rejected, fallback=run.fallback,
@@ -248,10 +275,9 @@ def load(out):
 def run(args):
     os.makedirs(args.out, exist_ok=True)
     done = {(r['label'], r['variant']) for r in load(args.out) if 'error' not in r}
-    jobs = [(s, n, v, args.suite, args.out, args.limit) for s, n in SUITES[args.suite] for v in args.variants
-            if (labelOf(s, n), v) not in done and (not args.cases or labelOf(s, n).split('_')[0] in args.cases)]
-    np.random.default_rng(0).shuffle(jobs)
-    jobs = [(int(j[0]), int(j[1]), str(j[2]), str(j[3]), str(j[4]), int(j[5])) for j in jobs]
+    jobs = [(c, v, args.suite, args.out, args.limit) for c in suite(args.suite) for v in args.variants
+            if (labelOf(c), v) not in done and (not args.cases or labelOf(c).split('_')[0] in args.cases)]
+    jobs = [jobs[i] for i in np.random.default_rng(0).permutation(len(jobs))]
     print(f'{len(jobs)} runs, {args.workers} workers', flush=True)
     with multiprocessing.get_context('fork').Pool(args.workers, maxtasksperchild=1) as pool:
         for r in pool.imap_unordered(runCase, jobs):
@@ -272,14 +298,14 @@ def report(args):
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     R = {(r['label'], r['variant']): r for r in load(args.out) if r['suite'] == args.suite and 'error' not in r}
-    labels = [l for l in (labelOf(*c) for c in SUITES[args.suite]) if (l, args.baseline) in R]
+    labels = [l for l in (labelOf(c) for c in suite(args.suite)) if (l, args.baseline) in R]
     names = [v for v in args.variants if any((l, v) in R for l in labels)]
     print(f'# {args.suite} suite; ratios to {args.baseline}')
-    for kind in ('seed', 'chain'):
-        group = [l for l in labels if l.startswith(kind)]
+    for kind in ('tree', 'chain'):
+        group = [l for l in labels if ('chain' in l.lower()) == (kind == 'chain')]
         if not group:
             continue
-        print(f"\n{'trees' if kind == 'seed' else 'chains'} ({len(group)})\n"
+        print(f"\n{kind}s ({len(group)})\n"
               '| variant | valid | time, total | time, median | steps, total | s/step, median | longer >0.1% / >1% | shorter >0.1% / >1% '
               '| halved steps | worst overlap | measured | new pairs overlapping (trial >0.01r, <0.01r) of entered |\n|' + '---|' * 12)
         for v in names:
@@ -335,7 +361,7 @@ def report(args):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--variants', nargs='+', default=NAMES, choices=NAMES + KEEP)
-    p.add_argument('--suite', choices=list(SUITES), default='valid')
+    p.add_argument('--suite', choices=[*SUITES, *CATEGORIES], default='valid')
     p.add_argument('--cases', nargs='+', help='only these (seed206 chain335 ...)')
     p.add_argument('--baseline', default='base')
     p.add_argument('--workers', type=int, default=10)

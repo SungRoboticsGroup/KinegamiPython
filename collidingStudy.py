@@ -98,7 +98,7 @@ if __name__ == '__main__':
             sys.exit()
         print('| case | length given | worst clearance (r) | first feasible state | inner iterations | length there | left it later | allSpots cost, first states | whole run |\n|' + '---|' * 9)
         R = []
-        for r in pool.imap(repair, [(args.folder, labelOf(*c)) for c in SUITES['allColliding']]):
+        for r in pool.imap(repair, [(args.folder, labelOf(c)) for c in SUITES['allColliding']]):
             R.append(r)
             print('| {} | {:.1f} | {:.2f} | {} | {} | {:.1f} | {} | {:.2f} | {:.2f} |'.format(*r))
     print(f"\nfeasible at state 0: {sum(r[3] == 0 for r in R)} of {len(R)}, latest {max(r[3] for r in R)}; left it later: {sum(r[6] for r in R)}; "

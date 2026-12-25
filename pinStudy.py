@@ -270,11 +270,11 @@ if __name__ == '__main__':
     args = p.parse_args()
     warnings.simplefilter('ignore')
     for s, n in SUITES['valid']:
-        if labelOf(s, n).split('_')[0] in args.cases:
+        if labelOf((s, n)).split('_')[0] in args.cases:
             tree, configurations = makeTree(s, (4, 8) if isChain(s) else (4, 10), isChain(s))
             with tempfile.TemporaryDirectory() as folder:
                 result, run, info = optimizePinned(tree, configurations, folder, variants()[args.option], check=True)
-            print(labelOf(s, n), f"{info['seconds']:.0f} s, pinning {info['pinSeconds']:.0f} s ({info['pinningEnded']}), "
+            print(labelOf((s, n)), f"{info['seconds']:.0f} s, pinning {info['pinSeconds']:.0f} s ({info['pinningEnded']}), "
                   f"{info['pinnedNodes']} of {info['nodes']} nodes pinned; released at {info['releaseLength']:.3f}, "
                   f"final {run.tree_after.edge_length():.4f} after {len(run.result.alpha_history) + 1} steps: {run.result.message}")
             for x in info['rounds']:

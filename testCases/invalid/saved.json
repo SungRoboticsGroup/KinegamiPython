@@ -1,0 +1,91 @@
+[
+ {
+  "name": "invalid-offAxis338_7joints",
+  "from": "gimbalChain",
+  "seed": 338,
+  "q": "offAxis_gimbalChain338.json",
+  "length": 401.9124094934442,
+  "labels": [
+   "joints off their axes"
+  ],
+  "note": "state 7 of the default length-only descent, node error 0.023"
+ },
+ {
+  "name": "invalid-offAxis302_6joints",
+  "from": "gimbalChain",
+  "seed": 302,
+  "q": "offAxis_gimbalChain302.json",
+  "length": 310.96187882767504,
+  "labels": [
+   "joints off their axes"
+  ],
+  "note": "state 2 of a length-only descent with step_size=4, max_inner_iter=1, node error 56.18"
+ },
+ {
+  "name": "invalid-offAxis203_4joints",
+  "from": "wafrTree",
+  "seed": 203,
+  "q": "offAxis_wafrTree203.json",
+  "length": 68.62143985229116,
+  "labels": [
+   "joints off their axes"
+  ],
+  "note": "state 1 of a length-only descent with step_size=4, max_inner_iter=1, node error 0.89"
+ },
+ {
+  "name": "invalid-wafrBeforeFix230_10joints",
+  "from": "file",
+  "file": "wafrBeforeFix230.txt",
+  "length": 615.82275063046,
+  "labels": [
+   "collides in neutral",
+   "collides in other configurations"
+  ],
+  "note": "made by the WAFR construction before its fix of 2026-12-25"
+ },
+ {
+  "name": "invalid-wafrBeforeFix243_9joints",
+  "from": "file",
+  "file": "wafrBeforeFix243.txt",
+  "length": 765.6410423505715,
+  "labels": [
+   "collides in neutral",
+   "collides in other configurations"
+  ],
+  "note": "made by the WAFR construction before its fix of 2026-12-25"
+ },
+ {
+  "name": "invalid-wafrBeforeFix249_8joints",
+  "from": "file",
+  "file": "wafrBeforeFix249.txt",
+  "length": 659.9889068565848,
+  "labels": [
+   "collides in neutral",
+   "collides in other configurations"
+  ],
+  "note": "made by the WAFR construction before its fix of 2026-12-25"
+ },
+ {
+  "name": "invalid-wafrBeforeFix418_9joints",
+  "from": "file",
+  "file": "wafrBeforeFix418.txt",
+  "length": 772.3680421471792,
+  "labels": [
+   "collides in neutral",
+   "collides in other configurations"
+  ],
+  "note": "made by the WAFR construction before its fix of 2026-12-25"
+ },
+ {
+  "name": "invalid-lengthOnlyTangled8_7joints",
+  "from": "file",
+  "file": "lengthOnlyTangled8.txt",
+  "length": 27.31787029389952,
+  "labels": [
+   "tubes pass through each other",
+   "collides in neutral",
+   "collides in other configurations"
+  ],
+  "note": "length-only result; no descent from it becomes feasible"
+ }
+]

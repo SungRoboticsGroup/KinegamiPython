@@ -1641,6 +1641,32 @@ the k-d queries and builds 45 ms, `_Prepared` 20 ms, frame and edge
 samples 15 ms.  The largest remaining items are inherent k-d work and the
 center-line search.
 
+## Test cases by category (`testCases.py`, 2026-12-25)
+`testCases/manifest.json`: 40 cases in each valid category, 30 invalid.  Report
+each category separately; never pool the invalid ones.  "Valid": no collision in any of
+the case's configurations and no turn of pi or more.
+
+| category | made by | configurations |
+|---|---|---|
+| gimbalChain | gimbal algorithm, random axes (4-8 joints; the benchmark's 300-339) | as built + 3 random |
+| randomChain | random poses in a cube of side 10 r (4-8) | neutral + 3 random |
+| wafrNeutral | WAFR algorithm, random axes (4-10) | neutral only, all it guarantees |
+| wafrTree | the same trees, those also valid in the others (40 of 49) | neutral + 3 random |
+| randomTree | random poses, branching (4-10) | neutral + 3 random |
+| invalid | labelled by what is wrong (below) | the category's |
+
+- Random placement: a joint that makes the design invalid is drawn again, since of whole
+  random designs of 7 joints none in 60 was valid.  5 of 85 seeds found no placement in 300
+  draws and were left out, which favors easier designs, mostly at 8-10 joints.
+- The randomly placed designs start much shorter (17-96 r) than the constructed ones
+  (33-1570 r): there is less to gain on them, in tighter space.
+- Labels of invalid cases: collides in neutral, collides in other configurations, turn of
+  pi or more (no tree can be built), joints off their axes (a state from the middle of a
+  descent, `q_initial`), tubes pass through each other.
+- `load()` refuses a case whose length is not the manifest's: its construction changed.
+- `--check` rebuilds all, `--plot` makes `testCases/categories.png`, `--show NAME --save FILE` writes
+  files for `viewConfigurations.py`; `adaptiveSpeedStudy.py --suite <category>` runs one.
+
 ## Known issues
 - **Kinegami's WAFR construction could break its own guarantee: fixed**
   (2026-12-25).  It promises a tree without collisions in the *neutral*
