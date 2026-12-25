@@ -1667,6 +1667,23 @@ the case's configurations and no turn of pi or more.
 - `--check` rebuilds all, `--plot` makes `testCases/categories.png`, `--show NAME --save FILE` writes
   files for `viewConfigurations.py`; `adaptiveSpeedStudy.py --suite <category>` runs one.
 
+First results, 'adaptive' with the defaults (`categoryBenchmark.py`; invalid cases with NewGD
+`a82ed31`, the others just before it, which only differs from deep overlaps):
+
+| category | valid | converged | final length / as built, median (range) | median s |
+|---|---|---|---|---|
+| gimbalChain | 40 of 40 | 40 | 0.38 (0.29-0.68) | 284 |
+| randomChain | 40 of 40 | 40 | 0.77 (0.41-0.90) | 15 |
+| wafrNeutral | 40 of 40 | 39 | 0.11 (0.04-0.53) | 89 |
+| wafrTree | 40 of 40 | 40 | 0.12 (0.04-0.51) | 125 |
+| randomTree | 40 of 40 | 40 | 0.74 (0.31-0.92) | 27 |
+| invalid (24 that can be built) | 22 repaired | 22 | 0.25 (0.04-0.97) | 245 |
+
+- Not converged: wafrNeutral202 (two contacts at a flat end, "Known issues").
+- Not repaired: lengthOnlyTangled8 (tubes through each other) and wafrTree242, which
+  found no feasible state in the first 20 steps.
+- Times are from a loaded machine.
+
 ## Known issues
 - **Kinegami's WAFR construction could break its own guarantee: fixed**
   (2026-12-25).  It promises a tree without collisions in the *neutral*
@@ -1728,6 +1745,18 @@ Gradient-descent integration only; Kinegami's own known issues are in
   - The fix: a row nearly *opposite* to one already used is now used too, down to 0.01 of
     its projection left (`_independent_rows`, `opposed_tol`); nearly parallel ones still
     count once.  On 18 narrow grooves the old rule failed to converge in 13, the new in none.
+  - Only for overlaps up to `max_inequality_violation` (0.01 r; NewGD `a82ed31`): repairing
+    both can move the parts by 100 times the overlap.  Without that limit seed242, which
+    starts 1.7 r deep and was repaired before, diverged.
+  - Whole runs (old trees): seed202 converges at **251.3**; all 27 colliding starts are
+    valid and converge, the other 26 at their earlier lengths.  Valid starts: 119 runs without the limit
+    and 21 with it are all valid, converged and of the same length to 0.1%.
+- **Open: one contact point at a flat end is not enough** (2026-12-25).  `wafrNeutral202`
+  (10 joints, valid start) stops valid at 706.65, not a minimum (projected gradient 1.1).
+  Link j3 crosses the rim of the root joint's flat end in two places 1.9 r apart, which
+  push in directions 26 degrees apart.  `allSpots` leaves out spots at flat ends, so only
+  the deeper one is reported; repairing it makes the other the deeper, in turn.  Probably:
+  report both rim points.  1 of the 200 valid cases of `testCases.py`.
 - **A run could crash in NewGD's least squares: fixed** (2026-12-25, NewGD `e8b1c25`).  seed282, 'always':
   numpy's `lstsq` (LAPACK gelsd) in `_bounded_gn_step` raised "SVD did not
   converge" on an ordinary, finite 54 x 86 system.  1 of 399 runs.  The exception

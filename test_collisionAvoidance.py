@@ -460,7 +460,7 @@ def testUnrepairableStartGivesUp():
     initial one), and warns that it collides."""
     short = loadKinematicTree(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                            'testCases', 'invalid', 'lengthOnlyTangled8.txt'))
-    configurations = [[0.] * len(short.Joints)]        # (neutral only: a quarter of the time)
+    configurations = randomConfigurations(short, 3, seed=7)        # (in neutral alone it can be repaired)
     start = time.time()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
