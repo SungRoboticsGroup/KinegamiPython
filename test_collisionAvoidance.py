@@ -238,9 +238,9 @@ def testAutoTwoStage():
 
 def testAutoFallback():
     """(slow, about 4 min: run with --slow) collisionCheck='staged' where
-    two-stage gives up (seed8: the length-only result has tubes through each
-    other): it falls back to the adaptive search and returns a valid result from there."""
-    tree = randomTree(8, 7, 0.5)
+    two-stage gives up (seed8 as built before 2026-12-25: the length-only
+    result has tubes through each other): it falls back to the adaptive search and returns a valid result from there."""
+    tree = loadKinematicTree(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'testCases', 'twoStageFails8.txt'))
     configurations = randomConfigurations(tree, 3, seed=7)
     result, run = optimizeTreeLength(tree, collisionCheck='staged', configurations=configurations)
     smallest = checkValid("seed8 staged", result, run, configurations)
