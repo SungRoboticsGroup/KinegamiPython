@@ -1181,8 +1181,8 @@ fixes, on every valid start of the 2026-12-23 benchmark (73 trees, 40 chains) an
 - adaptive against 2026-12-23: median change 0.00%; seed251 -80%, chain304 -5.5%; seed215,
   unfinished then, converges.  Longer: seed218 2.6%, seed258 0.2%, seed282 0.1%, where the
   older runs also pass 5e-3 and then go on.
-- Of the 90 seeds drawn for the fresh cases, seed406 cannot be constructed (LinkCSC:
-  "theta1 >= pi") and six trees start colliding (left out).
+- Of the 90 seeds drawn for the fresh cases, seed406 could not be constructed (LinkCSC:
+  "theta1 >= pi"; a bug, since fixed, see "Known issues") and six trees start colliding (left out).
 
 ## Colliding starts on the current defaults (`collidingStudy.py`, 2026-12-25)
 The 27 trees of seeds 200-299 that start colliding: repair, then shorten.  Not to be
@@ -1629,6 +1629,17 @@ samples 15 ms.  The largest remaining items are inherent k-d work and the
 center-line search.
 
 ## Known issues
+- **Kinegami's WAFR construction could break its own guarantee: fixed**
+  (2026-12-25).  It promises a tree without collisions in the *neutral*
+  configuration (not in others).  `KinematicTree.addJoint` chose a joint's xhat to
+  point as forward as possible, but searched about the global z and then turned
+  about the joint's own.  Of 170 random trees, seed406 could not be built (a link
+  turning 189 degrees) and seeds 230, 243, 249 and 418 collided in neutral; now all
+  are built and none does (`test_wafrConstruction.py`).
+  - **Every tree benchmark before this used the old trees** (gimbal chains are not
+    affected): the same seed now gives another tree, on 148 of 169 seeds, of about the
+    same length.  Compare tree results across this date by rerunning, or from the old
+    code; the old trees are in the runs' records (`runRecord.loadRun(...).stages`).
 Gradient-descent integration only; Kinegami's own known issues are in
 `KNOWN_ISSUES.md`.
 - **NewGD's inner loop stalled or blew up: fixed** (2026-12-24, NewGD
