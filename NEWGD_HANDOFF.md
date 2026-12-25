@@ -1261,7 +1261,7 @@ Whole runs with and without it, all from valid starts (`contactSpotStudy.py`,
 
 | | one spot per pair | every spot |
 |---|---|---|
-| seed251 | 731.4 after 1 h, still running | 567.4, ended after 46 min (see "Known issues") |
+| seed251 | 731.4 after 1 h, still running | 567.4, ended after 46 min (144.1 since the next fix, "Known issues") |
 | 'always', chain337 | 86.242, 518 steps | 86.042, 2613 steps |
 | the other 25: length | - | the same to 0.002% |
 | the usual 15 cases: inner iterations | - | 0.95x (seed226 0.45x) |
@@ -1562,18 +1562,18 @@ Gradient-descent integration only; Kinegami's own known issues are in
   - On 198 stalled states, 10 iterations: 4 became feasible before, 178 with the
     first change, 23 with the second, 198 with both.  Whole runs: see "Valid
     in, valid out".
-- **The inner loop can go round in circles between contacts.**  seed251
-  (10 joints) now ends after 46 min at 567.4, valid, but not at a minimum
-  (projected gradient 0.73): no step from there is feasible after repair.
-  Links j5 and j9 touch in two places in configuration 2 and one in
-  configuration 3, all at the tolerance (-1.0e-4).  The inner loop repairs only
-  the rows below the tolerance, so repairing one configuration's contact
-  lowers the other's to -1.9e-4, and back, every iteration.  Candidate fix (NewGD):
-  keep the rows violated earlier in the same repair, or close to the tolerance,
-  in the system it solves.
-- **seed251's start is slow in any case**: from 1533 to 749 takes some 2300
-  inner iterations; half of them in 59 steps halved where the clearance curves
-  below its linear prediction.
+- **The inner loop went round in circles between contacts: fixed** (2026-12-25,
+  NewGD `34ef489`).  It repaired only the rows past the tolerance.  In seed251
+  (10 joints) links j5 and j9 touch in two places in configuration 2 and one in
+  configuration 3; repairing one configuration's contact pushed the other's to
+  -1.9e-4, and back, and from 567.4 no step was feasible.  Rows a repair is
+  predicted to violate are now repaired with it.
+  - seed251 converges at **144.1** in 18 min.  Its slow first phase had
+    mostly the same cause: 9 of 2276 steps are halved now, 83 of 532 before.
+  - On 26 other runs (the 15 usual cases, the runs that stalled before) all
+    valid, the same length to 0.001%, no rejected step; over all 27, 9% fewer
+    inner iterations.  `repairStudy.py`,
+    `save/overnight/2026-12-25/repair/repair.png`.
 - **Local minima.**  Gradient descent stops in the local minimum its start
   leads to: seed5 40.1 and seed8 64.1, where PSO reaches 21.95 and 27.03.
   Two-stage and direct runs, and two-stage from the rebuilt tree or from
@@ -1684,7 +1684,7 @@ In the order planned:
    see "Valid in, valid out".  Not covered: configurations between those
    given, and passing through between two valid states (it would take a limit
    on each step's motion).
-11. **Repair contacts together** in NewGD's inner loop ("Known issues", seed251).
+11. **Repairing contacts together** in NewGD's inner loop: done ("Known issues").
 
 ## Environment
 - numpy 1.26.4 is pinned in NewGD for compatibility with spatialmath-python
