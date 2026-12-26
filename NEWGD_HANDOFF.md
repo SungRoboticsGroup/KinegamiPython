@@ -1756,14 +1756,14 @@ From the same starts, 10 runs at once in both; ratios are staged / adaptive, len
   little more than staged alone, except on random chains.
 
 ## Known issues
-- **A run that gives up can use up the machine's memory: open** (2026-12-26, wafrTree206 with 'staged').  Not the
+- **A run that gives up could use up the machine's memory: fixed** (2026-12-26, NewGD 4b00a1a; wafrTree206 with 'staged').  Not the
   inner loop but NewGD's final pass, after the run has already given up:
   - The two-stage run starts from the length-only result, in deep overlap (1.8 r), finds no feasible state in 20
     outer steps, and `FeasibleWithin` stops it.  By then the inner loop has traded node conditions for overlap:
     ||e|| went from 0 to 4.6, and the overlap stayed at 1.4-1.7 r.
-  - The final pass assumes a run that gave up "holds the initial state".  That is true of the divergence guard, which
-    restores it, but not of `FeasibleWithin`.  So it starts at ||e|| = 4.6 and takes full Gauss-Newton steps on the
-    node conditions alone, never checking that a step reduces them.  Here they diverge: turning a joint moves
+  - The final pass assumed that a run that gave up "holds the initial state".  That was true of the divergence guard, which
+    restores it, but not of `FeasibleWithin`.  So it started at ||e|| = 4.6 and took full Gauss-Newton steps on the
+    node conditions alone, never checking that a step reduces them.  Here they diverged: turning a joint moves
     what is beyond it in proportion to the links' lengths, so each step that lengthens them makes the next worse
     (largest variable 5 -> 1.6e4 in 32 steps, and on to 2e5).
   - The clearance samples center lines every r/20, so its memory follows the length: 12.8 GB, and the kernel killed
@@ -1771,9 +1771,12 @@ From the same starts, 10 runs at once in both; ratios are staged / adaptive, len
     starts included, peak at about 200-350 MB, 200 of it the loaded libraries.
   - 26 of the 200 staged runs gave up this way; the final pass settled in the other 25, whose result is discarded anyway.
     With a memory limit the error is caught and the fallback gives adaptive's result (54.94, valid).
-  - Fix, tried on a copy of NewGD (not made): restore the initial state there too (`model.set_q(best_feasible_q)` when no
-    state was feasible).  Four such runs, wafrTree206 included, then return their start, ||e|| about 1e-15, peak 202-213 MB; a
-    run that converges is unchanged.  No threshold for "running away" is needed.
+  - Now a run that never had a feasible state goes back to its start before the final pass, however it ended
+    (NewGD's `test_never_feasible_returns_the_start`).  wafrTree206's two-stage run returns its start, ||e|| about 1e-15, with a
+    peak of 211 MB; runs that reach a feasible state are unchanged.
+  - A large ||e|| on the way does not mean a run is lost: of the 200 two-stage runs 160 became feasible, 50 of them
+    after an ||e|| over 1 (up to 8.8); of the 40 that never did, 32 passed 1.  So a limit on ||e|| that ends the
+    run would lose more than it saves; one that shortens the repair steps is untested.
 - **The WAFR construction did not make room for leaves' round ends: fixed** (2026-12-26).  Everything built
   later stays outside a cylinder grown around what is there, but for a leaf the cylinder only held the ball
   through the rim of its flat end, sqrt((len/2)^2 + r^2), and the hemisphere reaches len/2 + r.  Tips and end
