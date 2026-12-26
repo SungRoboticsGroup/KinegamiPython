@@ -1236,6 +1236,29 @@ parts 3.99r or more relative to each other.  It would have refused none of those
 - Suggested: leave it off.  The result is valid either way; what the option guarantees is that the tubes
   keep their arrangement around each other, for uses where that matters.
 
+## Do false contacts beside the inner flat ends still hold designs back? (`internalEndStudy.py`, 2026-12-26)
+Flat ends are there so that nearby tubes along the tree's internal paths do not count as colliding when they
+are not.  The clearance max(d1, d2) can still be below the true distance beside a flat end.  In the 200 valid
+results with round outward ends, contacts (within 0.005 r of zero), and those with over 1e-3 r more room by
+the true distance:
+
+| category | contacts along one path | with room | other contacts | with room | designs with any |
+|---|---|---|---|---|---|
+| gimbalChain | 148 | 0 | 0 | 0 | 0 |
+| randomChain | 132 | 0 | 0 | 0 | 0 |
+| wafrNeutral | 49 | 0 | 149 | 2 | 2 |
+| wafrTree | 110 | 0 | 310 | 4 | 1 |
+| randomTree | 103 | 0 | 176 | 0 | 0 |
+
+- 6 of 1,177 contacts, none along one path, with at most 0.015 r of room.  Before the outward ends were
+  round it was 27 of 1,092, 5 of them along one path.
+- Do they cost length?  The three designs, continued from their ends with `trueDistance=True` and, to compare,
+  simply restarted: wafrNeutral223 and wafrNeutral229 get 0.001% and 0.06% shorter, the same both ways.
+  wafrTree229 did not finish in 20 minutes either way; it is the same design as wafrNeutral229 with three more
+  configurations to satisfy, so nothing suggests more there.  Three designs without such a contact: at most 0.01%.
+- So on these cases the flat inner ends do what they are for, and `trueDistance` has nothing left to gain
+  near these results.  This does not show that a run never took another way because of a false contact.
+
 ## A looser gradient tolerance (`toleranceStudy.py`, 2026-12-24)
 **Now the default: 5e-3** (`DEFAULT_AVOID_STOPPING`, the user's choice; 3e-3
 before; the length-only run keeps 3e-3).  `optimizeTreeLength(avoidStopping=...)`
@@ -1837,7 +1860,8 @@ Gradient-descent integration only; Kinegami's own known issues are in
   KinematicTree's exemption for parts touching end to end is not modelled;
   it decided no result on 100 trees.  Evaluation costs 2x the round one
   (`flatEnds=False`).  `trueDistance=True` removes the underestimate beside
-  flat ends, but gained no length on the benchmark.
+  flat ends, but gained no length on the benchmark or in continuing finished designs
+  ("Do false contacts beside the inner flat ends still hold designs back?").
 - **`trueDistance=True` can send two-stage runs from deep overlaps to worse
   minima** (seed103, seed104; see "True distance against flat ends").
 - **`start='auto'` never returns the length-only result as it is**, even
