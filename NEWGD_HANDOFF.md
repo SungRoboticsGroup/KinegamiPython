@@ -1218,6 +1218,24 @@ parts 3.99r or more relative to each other.  It would have refused none of those
 - It does not guarantee the local minimum that a perfectly smooth descent would reach:
   much shorter steps can also cross into another basin.
 
+**By category, round outward ends (2026-12-26; valid starts, the runs that had collision-avoiding steps):**
+
+| category | runs | steps | largest motion | steps over 2r | passed through | check's time / run's time, median (max) |
+|---|---|---|---|---|---|---|
+| gimbalChain | 38 | 49,244 | 0.83 r | 0 | 0 | 23% (54%) |
+| randomChain | 34 | 3,302 | 1.26 r | 0 | 0 | 10% (16%) |
+| wafrNeutral | 36 | 25,268 | 0.80 r | 0 | 0 | 9% (15%) |
+| wafrTree | 36 | 21,909 | 0.80 r | 0 | 0 | 11% (22%) |
+| randomTree | 37 | 3,664 | 1.53 r | 0 | 0 | 9% (18%) |
+
+- `noPassThrough` would have refused none of the 103,387 steps; the largest is 38% of the limit.  That is
+  an observation: without the option nothing bounds a step's motion.
+- The check is not free.  It places every sample of the tree again at each new state (last column: the
+  check timed alone on each run's first 150 steps, against that run's average time per step;
+  `--steps 150`).  A cheaper bound on the motion could come first, if it is ever wanted by default.
+- Suggested: leave it off.  The result is valid either way; what the option guarantees is that the tubes
+  keep their arrangement around each other, for uses where that matters.
+
 ## A looser gradient tolerance (`toleranceStudy.py`, 2026-12-24)
 **Now the default: 5e-3** (`DEFAULT_AVOID_STOPPING`, the user's choice; 3e-3
 before; the length-only run keeps 3e-3).  `optimizeTreeLength(avoidStopping=...)`
@@ -1906,7 +1924,8 @@ In the order planned:
    see "Valid in, valid out".  Not covered: configurations between those
    given, and, unless `noPassThrough` is given, passing through between two valid
    states ("Can a tube pass through another within a step?").  Open: whether
-   `noPassThrough` should be the default (user, 2026-12-25).
+   `noPassThrough` should be the default (user, 2026-12-25; on 103,387 steps it would have
+   refused none, and it costs about 9-23% of the time).
 11. **Repairing contacts together** in NewGD's inner loop: done ("Known issues").
 12. **Before PSO:** the two faults of 2026-12-25 ("Known issues"), opposed contacts and
    the least-squares crash: fixed.

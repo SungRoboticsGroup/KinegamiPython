@@ -19,11 +19,14 @@ which is at least 4r for two valid states.  Per step:
 3. Candidates are evaluated between the states, in steps short enough that no
    part moves more than r/2: a tube went through if a pair's center lines come
    within that motion of each other.  Also kept: the deepest overlap on the way.
+Also: what noPassThrough's check (1.) costs, as a share of the run's own time
+per step.  --steps N: only the first N steps of each run (enough for the cost).
 
 Prints a table per DIR and writes OUT/passThrough.json and passThrough.png."""
 import argparse
 import json
 import os
+import time
 import warnings
 from multiprocessing import Pool
 
@@ -42,7 +45,7 @@ def largestMotion(before, after):
 
 
 def study(job):
-    folder, label, record = job
+    folder, label, record, perStep, limit = job
     warnings.simplefilter('ignore')
     s = stage(record)
     _, clearance = s.inequality()
@@ -51,13 +54,16 @@ def study(job):
     pairs = np.array(clearance.pairs)
     radii = np.array([sum(clearance.objects[k].radius for k in p) for p in clearance.pairs])
     n = min(len(s), len(s.histories['alpha_history']) + 1)      # the main loop's states
-    motion, candidates, through, deepest = [], [], [], 0.
+    n = min(n, limit + 1) if limit else n
+    motion, candidates, through, deepest, checking = [], [], [], 0., 0.
     points = clearance.samplePoints(s.q(0), byObject=True)
     for k in range(n - 1):
+        began = time.perf_counter()
         following = clearance.samplePoints(s.q(k + 1), byObject=True)
         moved = largestMotion(points, following)
         points = following
         relative = moved[:, pairs[:, 0]] + moved[:, pairs[:, 1]]
+        checking += time.perf_counter() - began
         motion.append(float(relative.max()) / r)
         if motion[-1] < 4:
             continue
@@ -74,7 +80,8 @@ def study(job):
             for c, p in np.argwhere(crossing & (between <= 2 * relative / m)):
                 through.append((k, int(c), clearance.pairLabels[p]))
     return dict(folder=folder, label=label, steps=n - 1, motion=motion, candidates=candidates,
-                through=sorted(set(through)), deepest=deepest)
+                through=sorted(set(through)), deepest=deepest,
+                checkShare=checking / (n - 1) / perStep if n > 1 else None)
 
 
 def main():
@@ -82,23 +89,26 @@ def main():
     p.add_argument('folders', nargs='+')
     p.add_argument('--out', default='save/passThrough')
     p.add_argument('--workers', type=int, default=10)
+    p.add_argument('--steps', type=int, default=0)
     args = p.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    jobs = [(f, f"{r['label']} {r['variant']}", r['record']) for f in args.folders
-            for r in map(json.loads, open(os.path.join(f, 'results.jsonl'))) if 'error' not in r]
+    jobs = [(f, f"{r['label']} {r['variant']}", r['record'], r['seconds'] / r['steps'], args.steps) for f in args.folders
+            for r in map(json.loads, open(os.path.join(f, 'results.jsonl'))) if 'error' not in r and 'timeout' not in r]
     with Pool(args.workers) as pool:
         R = pool.map(study, jobs, chunksize=1)
     with open(os.path.join(args.out, 'passThrough.json'), 'w') as f:
         json.dump(R, f)
     print('| runs | steps | largest motion | median of the runs\' largest | steps over 4r | over 2r | over 1r | candidates '
-          '| passed through | deepest overlap on the way |\n|' + '---|' * 10)
+          '| passed through | deepest overlap on the way '
+          '| check / run time, median (max) |\n|' + '---|' * 11)
     fig, ax = plt.subplots(figsize=(8, 5))
     for i, folder in enumerate(args.folders):
         S = [r for r in R if r['folder'] == folder and r['steps']]
         m = np.concatenate([r['motion'] for r in S])
         print(f"| {os.path.basename(folder)} ({len(S)}) | {len(m)} | {m.max():.2f} r | {np.median([max(r['motion']) for r in S]):.2f} r | "
               + ' | '.join(f'{(m >= x).sum()} ({(m >= x).mean():.2%})' for x in (4, 2, 1))
-              + f" | {sum(len(r['candidates']) for r in S)} | {sum(len(r['through']) for r in S)} | {min(r['deepest'] for r in S):.3f} r |")
+              + f" | {sum(len(r['candidates']) for r in S)} | {sum(len(r['through']) for r in S)} | {min(r['deepest'] for r in S):.3f} r | "
+              + '{:.1%} ({:.1%}) |'.format(*(f([r['checkShare'] for r in S]) for f in (np.median, max))))
         for r in S:
             if r['candidates']:
                 print(f"    {r['label']}: candidates at steps {r['candidates']}, through {r['through']}, deepest {r['deepest']:.3f} r")
