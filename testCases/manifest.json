@@ -261,18 +261,6 @@
    "largestTurn": 167.8
   },
   {
-   "name": "randomChain603_7joints",
-   "seed": 603,
-   "length": 58.443929228097176,
-   "largestTurn": 169.2
-  },
-  {
-   "name": "randomChain604_8joints",
-   "seed": 604,
-   "length": 64.2167323897338,
-   "largestTurn": 165.4
-  },
-  {
    "name": "randomChain605_4joints",
    "seed": 605,
    "length": 24.06776760074942,
@@ -327,12 +315,6 @@
    "largestTurn": 150.9
   },
   {
-   "name": "randomChain614_8joints",
-   "seed": 614,
-   "length": 51.897286426178866,
-   "largestTurn": 173.5
-  },
-  {
    "name": "randomChain615_4joints",
    "seed": 615,
    "length": 20.71631831757307,
@@ -381,12 +363,6 @@
    "largestTurn": 168.1
   },
   {
-   "name": "randomChain623_7joints",
-   "seed": 623,
-   "length": 46.385893744524594,
-   "largestTurn": 162.5
-  },
-  {
    "name": "randomChain624_8joints",
    "seed": 624,
    "length": 52.324075821173864,
@@ -405,34 +381,16 @@
    "largestTurn": 157.9
   },
   {
-   "name": "randomChain627_6joints",
-   "seed": 627,
-   "length": 36.95133776608829,
-   "largestTurn": 172.3
-  },
-  {
    "name": "randomChain628_7joints",
    "seed": 628,
    "length": 50.93311794533922,
    "largestTurn": 154.8
   },
   {
-   "name": "randomChain629_8joints",
-   "seed": 629,
-   "length": 48.01448259793245,
-   "largestTurn": 163.0
-  },
-  {
    "name": "randomChain630_4joints",
    "seed": 630,
    "length": 26.426272314702672,
    "largestTurn": 158.0
-  },
-  {
-   "name": "randomChain631_5joints",
-   "seed": 631,
-   "length": 27.05592575234128,
-   "largestTurn": 140.2
   },
   {
    "name": "randomChain632_6joints",
@@ -465,12 +423,6 @@
    "largestTurn": 167.9
   },
   {
-   "name": "randomChain637_6joints",
-   "seed": 637,
-   "length": 42.289266278767954,
-   "largestTurn": 174.2
-  },
-  {
    "name": "randomChain638_7joints",
    "seed": 638,
    "length": 57.218764022088465,
@@ -481,92 +433,140 @@
    "seed": 640,
    "length": 17.8745409582434,
    "largestTurn": 152.6
+  },
+  {
+   "name": "randomChain641_5joints",
+   "seed": 641,
+   "length": 36.89536506089079,
+   "largestTurn": 163.9
+  },
+  {
+   "name": "randomChain642_6joints",
+   "seed": 642,
+   "length": 45.61177720651122,
+   "largestTurn": 139.8
+  },
+  {
+   "name": "randomChain643_7joints",
+   "seed": 643,
+   "length": 51.87986146113141,
+   "largestTurn": 158.3
+  },
+  {
+   "name": "randomChain645_4joints",
+   "seed": 645,
+   "length": 22.610875298691703,
+   "largestTurn": 147.9
+  },
+  {
+   "name": "randomChain646_5joints",
+   "seed": 646,
+   "length": 35.28093076219107,
+   "largestTurn": 178.1
+  },
+  {
+   "name": "randomChain647_6joints",
+   "seed": 647,
+   "length": 46.67719074718433,
+   "largestTurn": 141.0
+  },
+  {
+   "name": "randomChain648_7joints",
+   "seed": 648,
+   "length": 48.80978339813929,
+   "largestTurn": 149.8
+  },
+  {
+   "name": "randomChain649_8joints",
+   "seed": 649,
+   "length": 46.4486461186153,
+   "largestTurn": 155.8
   }
  ],
  "wafrNeutral": [
   {
    "name": "wafrNeutral200_8joints",
    "seed": 200,
-   "length": 506.3978556071177,
+   "length": 513.3600273969931,
    "largestTurn": 149.3
   },
   {
    "name": "wafrNeutral201_9joints",
    "seed": 201,
-   "length": 759.8290634185255,
+   "length": 792.5639327036008,
    "largestTurn": 165.7
   },
   {
    "name": "wafrNeutral202_10joints",
    "seed": 202,
-   "length": 1343.5023675390871,
+   "length": 1345.3995351654034,
    "largestTurn": 144.5
   },
   {
    "name": "wafrNeutral203_4joints",
    "seed": 203,
-   "length": 68.62145034273225,
-   "largestTurn": 137.1
+   "length": 70.86312575438637,
+   "largestTurn": 137.0
   },
   {
    "name": "wafrNeutral204_5joints",
    "seed": 204,
-   "length": 108.4006536616138,
+   "length": 110.26986309639004,
    "largestTurn": 122.4
   },
   {
    "name": "wafrNeutral205_6joints",
    "seed": 205,
-   "length": 320.31668433996145,
+   "length": 330.3354159410782,
    "largestTurn": 141.8
   },
   {
    "name": "wafrNeutral206_7joints",
    "seed": 206,
-   "length": 405.8616705245172,
+   "length": 407.935371983595,
    "largestTurn": 148.6
   },
   {
    "name": "wafrNeutral207_8joints",
    "seed": 207,
-   "length": 1073.228490265625,
+   "length": 1078.3077919451307,
    "largestTurn": 134.8
   },
   {
    "name": "wafrNeutral208_9joints",
    "seed": 208,
-   "length": 873.1307328318351,
-   "largestTurn": 161.1
+   "length": 898.1985244824452,
+   "largestTurn": 161.2
   },
   {
    "name": "wafrNeutral209_10joints",
    "seed": 209,
-   "length": 836.5463679829763,
-   "largestTurn": 127.5
+   "length": 851.6168099263696,
+   "largestTurn": 127.7
   },
   {
    "name": "wafrNeutral210_4joints",
    "seed": 210,
-   "length": 140.5713201134375,
-   "largestTurn": 86.6
+   "length": 147.51811448664932,
+   "largestTurn": 86.8
   },
   {
    "name": "wafrNeutral211_5joints",
    "seed": 211,
-   "length": 281.08131103206114,
+   "length": 281.08131103193546,
    "largestTurn": 150.1
   },
   {
    "name": "wafrNeutral212_6joints",
    "seed": 212,
-   "length": 255.90279444163932,
-   "largestTurn": 132.2
+   "length": 265.67089641776863,
+   "largestTurn": 132.4
   },
   {
    "name": "wafrNeutral213_7joints",
    "seed": 213,
-   "length": 371.42623008564806,
-   "largestTurn": 113.3
+   "length": 388.90853706338396,
+   "largestTurn": 114.2
   },
   {
    "name": "wafrNeutral214_8joints",
@@ -577,56 +577,56 @@
   {
    "name": "wafrNeutral215_9joints",
    "seed": 215,
-   "length": 1091.2342807478276,
-   "largestTurn": 146.1
+   "length": 1124.3561689495336,
+   "largestTurn": 145.9
   },
   {
    "name": "wafrNeutral216_10joints",
    "seed": 216,
-   "length": 1572.460227639528,
+   "length": 1600.0096392227758,
    "largestTurn": 123.7
   },
   {
    "name": "wafrNeutral217_4joints",
    "seed": 217,
-   "length": 112.24587312042897,
+   "length": 112.2340880516337,
    "largestTurn": 136.0
   },
   {
    "name": "wafrNeutral218_5joints",
    "seed": 218,
-   "length": 100.47433454624698,
-   "largestTurn": 130.1
+   "length": 103.60934393852128,
+   "largestTurn": 131.1
   },
   {
    "name": "wafrNeutral219_6joints",
    "seed": 219,
-   "length": 131.01357620751588,
-   "largestTurn": 141.6
+   "length": 133.40235716826973,
+   "largestTurn": 141.9
   },
   {
    "name": "wafrNeutral220_7joints",
    "seed": 220,
-   "length": 390.2376244227059,
+   "length": 403.41614420688603,
    "largestTurn": 147.9
   },
   {
    "name": "wafrNeutral221_8joints",
    "seed": 221,
-   "length": 1151.316664821027,
+   "length": 1152.7033515135593,
    "largestTurn": 162.4
   },
   {
    "name": "wafrNeutral222_9joints",
    "seed": 222,
-   "length": 998.7044857370457,
+   "length": 1001.6882060177032,
    "largestTurn": 160.2
   },
   {
    "name": "wafrNeutral223_10joints",
    "seed": 223,
-   "length": 1480.6658113776373,
-   "largestTurn": 137.7
+   "length": 1506.805911945615,
+   "largestTurn": 137.9
   },
   {
    "name": "wafrNeutral224_4joints",
@@ -643,25 +643,25 @@
   {
    "name": "wafrNeutral226_6joints",
    "seed": 226,
-   "length": 183.5978174752979,
+   "length": 188.22762885176107,
    "largestTurn": 115.8
   },
   {
    "name": "wafrNeutral227_7joints",
    "seed": 227,
-   "length": 283.1475245388318,
-   "largestTurn": 137.4
+   "length": 292.43891863328935,
+   "largestTurn": 137.6
   },
   {
    "name": "wafrNeutral228_8joints",
    "seed": 228,
-   "length": 361.59103131598226,
+   "length": 362.85570702502736,
    "largestTurn": 137.0
   },
   {
    "name": "wafrNeutral229_9joints",
    "seed": 229,
-   "length": 1141.8036769493158,
+   "length": 1183.4145602765673,
    "largestTurn": 122.1
   },
   {
@@ -673,14 +673,14 @@
   {
    "name": "wafrNeutral231_4joints",
    "seed": 231,
-   "length": 183.24338846888202,
+   "length": 184.29104761760033,
    "largestTurn": 144.6
   },
   {
    "name": "wafrNeutral232_5joints",
    "seed": 232,
-   "length": 127.84309385439136,
-   "largestTurn": 120.5
+   "length": 132.15519460972737,
+   "largestTurn": 120.6
   },
   {
    "name": "wafrNeutral233_6joints",
@@ -691,26 +691,26 @@
   {
    "name": "wafrNeutral234_7joints",
    "seed": 234,
-   "length": 462.87700635026584,
+   "length": 490.1340586866283,
    "largestTurn": 152.1
   },
   {
    "name": "wafrNeutral235_8joints",
    "seed": 235,
-   "length": 323.8098992529859,
+   "length": 323.761553245732,
    "largestTurn": 135.7
   },
   {
    "name": "wafrNeutral236_9joints",
    "seed": 236,
-   "length": 1105.1792414555748,
+   "length": 1138.3146057885506,
    "largestTurn": 151.8
   },
   {
    "name": "wafrNeutral237_10joints",
    "seed": 237,
-   "length": 1044.1595235298812,
-   "largestTurn": 140.2
+   "length": 1063.1639080316288,
+   "largestTurn": 140.3
   },
   {
    "name": "wafrNeutral238_4joints",
@@ -729,74 +729,74 @@
   {
    "name": "wafrTree200_8joints",
    "seed": 200,
-   "length": 506.3978556071177,
+   "length": 513.3600273969931,
    "largestTurn": 149.3
   },
   {
    "name": "wafrTree201_9joints",
    "seed": 201,
-   "length": 759.8290634185255,
+   "length": 792.5639327036008,
    "largestTurn": 165.7
   },
   {
    "name": "wafrTree203_4joints",
    "seed": 203,
-   "length": 68.62145034273225,
-   "largestTurn": 137.1
+   "length": 70.86312575438637,
+   "largestTurn": 137.0
   },
   {
    "name": "wafrTree205_6joints",
    "seed": 205,
-   "length": 320.31668433996145,
+   "length": 330.3354159410782,
    "largestTurn": 141.8
   },
   {
    "name": "wafrTree206_7joints",
    "seed": 206,
-   "length": 405.8616705245172,
+   "length": 407.935371983595,
    "largestTurn": 148.6
   },
   {
    "name": "wafrTree207_8joints",
    "seed": 207,
-   "length": 1073.228490265625,
+   "length": 1078.3077919451307,
    "largestTurn": 134.8
   },
   {
    "name": "wafrTree208_9joints",
    "seed": 208,
-   "length": 873.1307328318351,
-   "largestTurn": 161.1
+   "length": 898.1985244824452,
+   "largestTurn": 161.2
   },
   {
    "name": "wafrTree209_10joints",
    "seed": 209,
-   "length": 836.5463679829763,
-   "largestTurn": 127.5
+   "length": 851.6168099263696,
+   "largestTurn": 127.7
   },
   {
    "name": "wafrTree210_4joints",
    "seed": 210,
-   "length": 140.5713201134375,
-   "largestTurn": 86.6
+   "length": 147.51811448664932,
+   "largestTurn": 86.8
   },
   {
    "name": "wafrTree211_5joints",
    "seed": 211,
-   "length": 281.08131103206114,
+   "length": 281.08131103193546,
    "largestTurn": 150.1
   },
   {
    "name": "wafrTree212_6joints",
    "seed": 212,
-   "length": 255.90279444163932,
-   "largestTurn": 132.2
+   "length": 265.67089641776863,
+   "largestTurn": 132.4
   },
   {
    "name": "wafrTree213_7joints",
    "seed": 213,
-   "length": 371.42623008564806,
-   "largestTurn": 113.3
+   "length": 388.90853706338396,
+   "largestTurn": 114.2
   },
   {
    "name": "wafrTree214_8joints",
@@ -807,43 +807,43 @@
   {
    "name": "wafrTree215_9joints",
    "seed": 215,
-   "length": 1091.2342807478276,
-   "largestTurn": 146.1
+   "length": 1124.3561689495336,
+   "largestTurn": 145.9
   },
   {
    "name": "wafrTree216_10joints",
    "seed": 216,
-   "length": 1572.460227639528,
+   "length": 1600.0096392227758,
    "largestTurn": 123.7
   },
   {
    "name": "wafrTree217_4joints",
    "seed": 217,
-   "length": 112.24587312042897,
+   "length": 112.2340880516337,
    "largestTurn": 136.0
   },
   {
    "name": "wafrTree218_5joints",
    "seed": 218,
-   "length": 100.47433454624698,
-   "largestTurn": 130.1
+   "length": 103.60934393852128,
+   "largestTurn": 131.1
   },
   {
    "name": "wafrTree219_6joints",
    "seed": 219,
-   "length": 131.01357620751588,
-   "largestTurn": 141.6
+   "length": 133.40235716826973,
+   "largestTurn": 141.9
   },
   {
    "name": "wafrTree220_7joints",
    "seed": 220,
-   "length": 390.2376244227059,
+   "length": 403.41614420688603,
    "largestTurn": 147.9
   },
   {
    "name": "wafrTree222_9joints",
    "seed": 222,
-   "length": 998.7044857370457,
+   "length": 1001.6882060177032,
    "largestTurn": 160.2
   },
   {
@@ -861,38 +861,38 @@
   {
    "name": "wafrTree226_6joints",
    "seed": 226,
-   "length": 183.5978174752979,
+   "length": 188.22762885176107,
    "largestTurn": 115.8
   },
   {
    "name": "wafrTree227_7joints",
    "seed": 227,
-   "length": 283.1475245388318,
-   "largestTurn": 137.4
+   "length": 292.43891863328935,
+   "largestTurn": 137.6
   },
   {
    "name": "wafrTree228_8joints",
    "seed": 228,
-   "length": 361.59103131598226,
+   "length": 362.85570702502736,
    "largestTurn": 137.0
   },
   {
    "name": "wafrTree229_9joints",
    "seed": 229,
-   "length": 1141.8036769493158,
+   "length": 1183.4145602765673,
    "largestTurn": 122.1
   },
   {
    "name": "wafrTree231_4joints",
    "seed": 231,
-   "length": 183.24338846888202,
+   "length": 184.29104761760033,
    "largestTurn": 144.6
   },
   {
    "name": "wafrTree232_5joints",
    "seed": 232,
-   "length": 127.84309385439136,
-   "largestTurn": 120.5
+   "length": 132.15519460972737,
+   "largestTurn": 120.6
   },
   {
    "name": "wafrTree233_6joints",
@@ -903,19 +903,19 @@
   {
    "name": "wafrTree234_7joints",
    "seed": 234,
-   "length": 462.87700635026584,
+   "length": 490.1340586866283,
    "largestTurn": 152.1
   },
   {
    "name": "wafrTree235_8joints",
    "seed": 235,
-   "length": 323.8098992529859,
+   "length": 323.761553245732,
    "largestTurn": 135.7
   },
   {
    "name": "wafrTree236_9joints",
    "seed": 236,
-   "length": 1105.1792414555748,
+   "length": 1138.3146057885506,
    "largestTurn": 151.8
   },
   {
@@ -933,7 +933,7 @@
   {
    "name": "wafrTree240_6joints",
    "seed": 240,
-   "length": 288.2030028462973,
+   "length": 290.1884192854884,
    "largestTurn": 125.7
   },
   {
@@ -945,35 +945,29 @@
   {
    "name": "wafrTree245_4joints",
    "seed": 245,
-   "length": 166.12889299579962,
+   "length": 167.51266547591933,
    "largestTurn": 140.1
   },
   {
    "name": "wafrTree246_5joints",
    "seed": 246,
-   "length": 139.3522144621562,
+   "length": 141.5162106775693,
    "largestTurn": 102.4
   },
   {
    "name": "wafrTree247_6joints",
    "seed": 247,
-   "length": 199.61088021260787,
-   "largestTurn": 117.1
+   "length": 208.98926993141762,
+   "largestTurn": 117.3
   },
   {
    "name": "wafrTree248_7joints",
    "seed": 248,
-   "length": 458.58485627864644,
-   "largestTurn": 151.7
+   "length": 471.53445240163126,
+   "largestTurn": 151.8
   }
  ],
  "randomTree": [
-  {
-   "name": "randomTree700_4joints",
-   "seed": 700,
-   "length": 33.59963546887798,
-   "largestTurn": 155.7
-  },
   {
    "name": "randomTree701_5joints",
    "seed": 701,
@@ -999,28 +993,16 @@
    "largestTurn": 163.3
   },
   {
-   "name": "randomTree706_10joints",
-   "seed": 706,
-   "length": 79.40805418068294,
-   "largestTurn": 178.0
+   "name": "randomTree705_9joints",
+   "seed": 705,
+   "length": 62.20319701295726,
+   "largestTurn": 133.1
   },
   {
    "name": "randomTree707_4joints",
    "seed": 707,
    "length": 29.55121826061453,
    "largestTurn": 153.6
-  },
-  {
-   "name": "randomTree708_5joints",
-   "seed": 708,
-   "length": 37.01337385913664,
-   "largestTurn": 156.1
-  },
-  {
-   "name": "randomTree709_6joints",
-   "seed": 709,
-   "length": 40.727175594810596,
-   "largestTurn": 176.6
   },
   {
    "name": "randomTree710_7joints",
@@ -1033,18 +1015,6 @@
    "seed": 711,
    "length": 69.95177230657285,
    "largestTurn": 168.9
-  },
-  {
-   "name": "randomTree712_9joints",
-   "seed": 712,
-   "length": 49.82023977910312,
-   "largestTurn": 160.8
-  },
-  {
-   "name": "randomTree713_10joints",
-   "seed": 713,
-   "length": 75.47376193692823,
-   "largestTurn": 159.2
   },
   {
    "name": "randomTree714_4joints",
@@ -1071,10 +1041,10 @@
    "largestTurn": 163.3
   },
   {
-   "name": "randomTree718_8joints",
-   "seed": 718,
-   "length": 50.02860165882394,
-   "largestTurn": 169.6
+   "name": "randomTree720_10joints",
+   "seed": 720,
+   "length": 64.68911604451537,
+   "largestTurn": 163.2
   },
   {
    "name": "randomTree721_4joints",
@@ -1089,12 +1059,6 @@
    "largestTurn": 153.4
   },
   {
-   "name": "randomTree723_6joints",
-   "seed": 723,
-   "length": 51.80536112211313,
-   "largestTurn": 175.8
-  },
-  {
    "name": "randomTree724_7joints",
    "seed": 724,
    "length": 50.926070415055605,
@@ -1105,18 +1069,6 @@
    "seed": 725,
    "length": 61.688331659742104,
    "largestTurn": 171.9
-  },
-  {
-   "name": "randomTree726_9joints",
-   "seed": 726,
-   "length": 65.82649460255402,
-   "largestTurn": 157.0
-  },
-  {
-   "name": "randomTree727_10joints",
-   "seed": 727,
-   "length": 95.82042695473173,
-   "largestTurn": 171.8
   },
   {
    "name": "randomTree728_4joints",
@@ -1131,28 +1083,22 @@
    "largestTurn": 156.0
   },
   {
-   "name": "randomTree730_6joints",
-   "seed": 730,
-   "length": 47.25323274459556,
-   "largestTurn": 143.4
-  },
-  {
    "name": "randomTree731_7joints",
    "seed": 731,
    "length": 46.723927912052865,
    "largestTurn": 133.2
   },
   {
-   "name": "randomTree732_8joints",
-   "seed": 732,
-   "length": 58.52469464332425,
-   "largestTurn": 168.0
-  },
-  {
    "name": "randomTree733_9joints",
    "seed": 733,
    "length": 53.322457922324574,
    "largestTurn": 173.2
+  },
+  {
+   "name": "randomTree734_10joints",
+   "seed": 734,
+   "length": 80.32096393453719,
+   "largestTurn": 167.4
   },
   {
    "name": "randomTree735_4joints",
@@ -1191,30 +1137,114 @@
    "largestTurn": 170.7
   },
   {
-   "name": "randomTree741_10joints",
-   "seed": 741,
-   "length": 59.37583326186334,
-   "largestTurn": 158.1
+   "name": "randomTree744_6joints",
+   "seed": 744,
+   "length": 36.80428191278055,
+   "largestTurn": 163.6
   },
   {
-   "name": "randomTree742_4joints",
-   "seed": 742,
-   "length": 25.43352541523189,
-   "largestTurn": 165.5
+   "name": "randomTree745_7joints",
+   "seed": 745,
+   "length": 50.22467342068292,
+   "largestTurn": 159.5
   },
   {
-   "name": "randomTree743_5joints",
-   "seed": 743,
-   "length": 27.88313987789051,
-   "largestTurn": 166.3
+   "name": "randomTree746_8joints",
+   "seed": 746,
+   "length": 54.87528060602712,
+   "largestTurn": 178.5
+  },
+  {
+   "name": "randomTree747_9joints",
+   "seed": 747,
+   "length": 56.497203056249845,
+   "largestTurn": 168.6
+  },
+  {
+   "name": "randomTree748_10joints",
+   "seed": 748,
+   "length": 80.31266357930885,
+   "largestTurn": 177.3
+  },
+  {
+   "name": "randomTree749_4joints",
+   "seed": 749,
+   "length": 27.14814066412288,
+   "largestTurn": 144.3
+  },
+  {
+   "name": "randomTree750_5joints",
+   "seed": 750,
+   "length": 41.65464048017746,
+   "largestTurn": 178.7
+  },
+  {
+   "name": "randomTree751_6joints",
+   "seed": 751,
+   "length": 47.775809542730826,
+   "largestTurn": 169.4
+  },
+  {
+   "name": "randomTree752_7joints",
+   "seed": 752,
+   "length": 61.28572032086494,
+   "largestTurn": 176.7
+  },
+  {
+   "name": "randomTree753_8joints",
+   "seed": 753,
+   "length": 73.0064829223968,
+   "largestTurn": 159.7
+  },
+  {
+   "name": "randomTree755_10joints",
+   "seed": 755,
+   "length": 59.55541140699519,
+   "largestTurn": 164.6
+  },
+  {
+   "name": "randomTree756_4joints",
+   "seed": 756,
+   "length": 19.755034247204026,
+   "largestTurn": 115.7
   }
  ],
  "invalid": [
   {
+   "name": "invalid-roundEnd-randomChain603_7joints",
+   "from": "randomChain",
+   "seed": 603,
+   "length": 58.443929228097176,
+   "labels": [
+    "collides in neutral",
+    "only in an outward round end"
+   ]
+  },
+  {
+   "name": "invalid-roundEnd-randomChain604_8joints",
+   "from": "randomChain",
+   "seed": 604,
+   "length": 64.2167323897338,
+   "labels": [
+    "collides in neutral",
+    "only in an outward round end"
+   ]
+  },
+  {
+   "name": "invalid-roundEnd-randomChain614_8joints",
+   "from": "randomChain",
+   "seed": 614,
+   "length": 51.897286426178866,
+   "labels": [
+    "collides in neutral",
+    "only in an outward round end"
+   ]
+  },
+  {
    "name": "invalid-wafrTree202_10joints",
    "from": "wafrTree",
    "seed": 202,
-   "length": 1343.5023675390871,
+   "length": 1345.3995351654034,
    "labels": [
     "collides in other configurations"
    ]
@@ -1223,7 +1253,7 @@
    "name": "invalid-wafrTree204_5joints",
    "from": "wafrTree",
    "seed": 204,
-   "length": 108.4006536616138,
+   "length": 110.26986309639004,
    "labels": [
     "collides in other configurations"
    ]
@@ -1232,7 +1262,7 @@
    "name": "invalid-wafrTree221_8joints",
    "from": "wafrTree",
    "seed": 221,
-   "length": 1151.316664821027,
+   "length": 1152.7033515135593,
    "labels": [
     "collides in other configurations"
    ]
@@ -1241,7 +1271,7 @@
    "name": "invalid-wafrTree223_10joints",
    "from": "wafrTree",
    "seed": 223,
-   "length": 1480.6658113776373,
+   "length": 1506.805911945615,
    "labels": [
     "collides in other configurations"
    ]
@@ -1259,7 +1289,7 @@
    "name": "invalid-wafrTree237_10joints",
    "from": "wafrTree",
    "seed": 237,
-   "length": 1044.1595235298812,
+   "length": 1063.1639080316288,
    "labels": [
     "collides in other configurations"
    ]
@@ -1286,9 +1316,40 @@
    "name": "invalid-wafrTree243_9joints",
    "from": "wafrTree",
    "seed": 243,
-   "length": 766.0032778618149,
+   "length": 768.0718326752233,
    "labels": [
     "collides in other configurations"
+   ]
+  },
+  {
+   "name": "invalid-roundEnd-randomTree700_4joints",
+   "from": "randomTree",
+   "seed": 700,
+   "length": 33.59963546887798,
+   "labels": [
+    "collides in other configurations",
+    "only in an outward round end"
+   ]
+  },
+  {
+   "name": "invalid-roundEnd-randomTree706_10joints",
+   "from": "randomTree",
+   "seed": 706,
+   "length": 79.40805418068294,
+   "labels": [
+    "collides in other configurations",
+    "only in an outward round end"
+   ]
+  },
+  {
+   "name": "invalid-roundEnd-randomTree708_5joints",
+   "from": "randomTree",
+   "seed": 708,
+   "length": 37.01337385913664,
+   "labels": [
+    "collides in neutral",
+    "collides in other configurations",
+    "only in an outward round end"
    ]
   },
   {
@@ -1464,14 +1525,14 @@
   },
   {
    "name": "invalid-offAxis203_4joints",
-   "from": "wafrTree",
-   "seed": 203,
+   "from": "file",
    "q": "offAxis_wafrTree203.json",
    "length": 68.62143985229116,
    "labels": [
     "joints off their axes"
    ],
-   "note": "state 1 of a length-only descent with step_size=4, max_inner_iter=1, node error 0.89"
+   "note": "state 1 of a length-only descent with step_size=4, max_inner_iter=1, node error 0.89 (tree 203 as built before 2026-12-26)",
+   "file": "offAxis_wafrTree203.txt"
   },
   {
    "name": "invalid-wafrBeforeFix230_10joints",

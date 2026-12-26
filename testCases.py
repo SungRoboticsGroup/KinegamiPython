@@ -29,6 +29,8 @@ independent poses would.  The joints are kept in testCases/placed/ (delete to dr
 invalid: what the optimizer does not have to handle, kept for testing and to find
 ways it could fail.  Never pool them with the others.  Each has labels:
 - 'collides in neutral', 'collides in other configurations';
+- 'only in an outward round end': and all those collisions are with the hemisphere past the
+  root's or a leaf's end (KinematicTree.isOutward), none if that end were flat;
 - 'turn of pi or more': cannot be built as a KinematicTree at all (tree is None);
 - 'joints off their axes': a state (q_initial, for optimizeTreeLength) from the
   middle of a descent that misses the node conditions;
@@ -36,7 +38,7 @@ ways it could fail.  Never pool them with the others.  Each has labels:
 
 manifest.json lists the cases with each one's length as built.  load() rebuilds a case
 from its seed and refuses it if the length differs: a change to a construction
-silently changes every case (as the fix of 2026-12-25 did to the WAFR trees)."""
+silently changes every case (as the changes of 2026-12-25 and 2026-12-26 did to WAFR trees)."""
 import argparse
 import json
 import os
@@ -101,6 +103,25 @@ def _joint(kind, pose):
 def collisions(tree, configurations):
     from benchmarkCollisionAvoidance import startCollisions
     return startCollisions(tree, configurations)
+
+
+ONLY_ROUND = 'only in an outward round end'
+
+
+def collisionLabels(tree, configurations):
+    """What the tree's collisions make it (see the module docstring)."""
+    from KinematicTree import KinematicTree
+    counts = collisions(tree, configurations)
+    labels = ['collides in neutral'] * bool(counts[0]) + ['collides in other configurations'] * any(counts[1:])
+    if labels:
+        isOutward = KinematicTree.isOutward
+        KinematicTree.isOutward = lambda self, node, which: False
+        try:
+            if not any(collisions(tree, configurations)):
+                labels.append(ONLY_ROUND)
+        finally:
+            KinematicTree.isOutward = isOutward
+    return labels
 
 
 def _newJointCollides(tree, columns):
@@ -200,13 +221,7 @@ def build(category, seed):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, 'w') as f:
                 json.dump(dict(joints=drawn, configurations=configurations), f)
-    counts = collisions(tree, configurations)
-    labels = []
-    if counts[0]:
-        labels.append('collides in neutral')
-    if any(counts[1:]):
-        labels.append('collides in other configurations')
-    return Case(nameOf(category, seed), category, tree, configurations, labels)
+    return Case(nameOf(category, seed), category, tree, configurations, collisionLabels(tree, configurations))
 
 
 def manifest():
@@ -246,6 +261,14 @@ def load(name) -> Case:
     return case
 
 
+def _state(e):
+    """The saved q_initial of an invalid case, if it has one."""
+    if 'q' not in e:
+        return None
+    with open(os.path.join(HERE, 'invalid', e['q'])) as f:
+        return np.array(json.load(f))
+
+
 def _loadInvalid(e):
     from KinematicTree import loadKinematicTree
     from test_tubeClearance import randomConfigurations
@@ -253,6 +276,7 @@ def _loadInvalid(e):
     if e['from'] == 'file':
         tree = loadKinematicTree(os.path.join(HERE, 'invalid', e['file']))
         configurations = randomConfigurations(tree, 3, seed=7)
+        q = _state(e)
     elif e['from'] == 'placement':
         try:
             tree, configurations, _ = randomPlacement(e['seed'], e['joints'], e['branching'], checked=False)
@@ -261,9 +285,7 @@ def _loadInvalid(e):
     else:
         case = build(e['from'], e['seed'])
         tree, configurations = case.tree, case.configurations
-        if 'q' in e:
-            with open(os.path.join(HERE, 'invalid', e['q'])) as f:
-                q = np.array(json.load(f))
+        q = _state(e)
     return Case(e['name'], 'invalid', tree, configurations, e['labels'], e.get('note', ''), q)
 
 
@@ -288,8 +310,7 @@ def _placed(job):
         tree, configurations, _ = randomPlacement(seed, joints, branching, checked=False)
     except ValueError as error:
         return job, None, ['turn of pi or more'] if '>= pi' in str(error) else [str(error).split('\n')[0]]
-    c = collisions(tree, configurations)
-    return job, length(tree), ['collides in neutral'] * bool(c[0]) + ['collides in other configurations'] * any(c[1:])
+    return job, length(tree), collisionLabels(tree, configurations)
 
 
 def buildManifest(count, workers):
@@ -304,12 +325,15 @@ def buildManifest(count, workers):
                         entries.append(dict(name=nameOf(category, s), seed=s, length=l, largestTurn=round(turn, 1)))
                     else:
                         print(f'  {nameOf(category, s)}: {labels}', flush=True)
-                        if l is not None and sum(e['from'] == category for e in invalid) < 10:
+                        alike = [e for e in invalid if e['from'] == category and (ONLY_ROUND in e['labels']) == (ONLY_ROUND in labels)]
+                        if l is not None and len(alike) < (3 if ONLY_ROUND in labels else 10):
                             invalid.append({'name': 'invalid-' + nameOf(category, s), 'from': category, 'seed': s,
                                             'length': l, 'labels': labels})
                 seed += more
             out[category] = entries
             print(f'{category}: {count} of {seed - FIRST_SEED[category]} seeds', flush=True)
+        for e in invalid:                   # (of the seeds that failed)
+            e['name'] = e['name'].replace('invalid-', 'invalid-roundEnd-') if ONLY_ROUND in e['labels'] else e['name']
         for kind, branching in (('chain', 0.), ('tree', BRANCHING)):       # random placement without the filter
             kept = {}
             for (s, n, _), l, labels in pool.imap(_placed, [(s, 4 + s % 4, branching) for s in range(800, 840)]):
@@ -334,6 +358,7 @@ def _check(name):
             c = collisions(case.tree, case.configurations)
             assert bool(c[0]) == ('collides in neutral' in case.labels), (name, c)
             assert any(c[1:]) == ('collides in other configurations' in case.labels), (name, c)
+            assert (ONLY_ROUND in case.labels) == (ONLY_ROUND in collisionLabels(case.tree, case.configurations)), name
         return name, None
     except Exception as error:
         return name, f'{type(error).__name__}: {error}'

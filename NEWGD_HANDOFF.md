@@ -1643,7 +1643,7 @@ samples 15 ms.  The largest remaining items are inherent k-d work and the
 center-line search.
 
 ## Test cases by category (`testCases.py`, 2026-12-25)
-`testCases/manifest.json`: 40 cases in each valid category, 30 invalid.  Report
+`testCases/manifest.json`: 40 cases in each valid category, 36 invalid.  Report
 each category separately; never pool the invalid ones.  "Valid": no collision in any of
 the case's configurations and no turn of pi or more.
 
@@ -1661,6 +1661,10 @@ the case's configurations and no turn of pi or more.
   draws and were left out, which favors easier designs, mostly at 8-10 joints.
 - The randomly placed designs start much shorter (17-96 r) than the constructed ones
   (33-1570 r): there is less to gain on them, in tighter space.
+- Rebuilt 2026-12-26 for round outward ends: 8 random chains and 15 random trees that reached into one were
+  replaced by new seeds (6 of them kept in invalid, labelled 'only in an outward round end'), and 32 of the 40
+  WAFR trees came out up to 6% longer (room for leaves' round ends).  The other cases are unchanged.
+- Gimbal chains end in a waypoint, which has no joint part, so that end of theirs stays flat.
 - Labels of invalid cases: collides in neutral, collides in other configurations, turn of
   pi or more (no tree can be built), joints off their axes (a state from the middle of a
   descent, `q_initial`), tubes pass through each other.

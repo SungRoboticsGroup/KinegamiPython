@@ -29,7 +29,7 @@ def testInvalidCases():
     from dubinsGradientDescent import optimizeTreeLength
     entries = testCases.manifest()['invalid']
     labels = sorted({l for e in entries for l in e['labels']})
-    assert all(e['labels'] for e in entries) and len(labels) == 5, labels
+    assert all(e['labels'] for e in entries) and len(labels) == 6, labels
     for label in labels:
         e = min((e for e in entries if label in e['labels']), key=lambda e: e['length'] or 0)
         case = testCases.load(e['name'])
@@ -39,6 +39,8 @@ def testInvalidCases():
             r = optimizeTreeLength(case.tree, collisionCheck='never', q_initial=case.q_initial, record=False,
                                    max_iter_before_final_pass=1)[1].result
             assert r.constraint_error_history[0] > 1e-4
+        elif label == testCases.ONLY_ROUND:
+            assert label in testCases.collisionLabels(case.tree, case.configurations), e['name']
         elif label.startswith('collides'):
             counts = testCases.collisions(case.tree, case.configurations)
             assert counts[0] if 'neutral' in label else any(counts[1:]), (e['name'], counts)
