@@ -6,7 +6,9 @@ joint state 0), whose links' turns are all under pi.  (It says nothing of other
 configurations.)  Checked on random joint axes, among them the seeds that broke
 it before 2026-12-25, when KinematicTree.addJoint could turn a joint's xhat
 (its path direction) backward: 406 could not be built (a turn of 189 degrees),
-230, 243, 249 and 418 collided.
+230, 243, 249 and 418 collided.  And on trees made so that the hemisphere on a
+leaf's outward end is in the way of a later branch, which collided before the
+construction made room for it (2026-12-26).
 
 Run: python test_wafrConstruction.py [number of further seeds, default 25]
 """
@@ -90,7 +92,46 @@ def testPointXhatToward():
     print("testPointXhatToward: 300 joints, and addJoint from exactly backward")
 
 
+def treePastLeaf(length, distance, end='revolute'):
+    """All axes parallel, so every joint points sideways and stays within a plane of the growth
+    direction: the root, a far branch at x = 40, a leaf at x = -distance pointing further that way, and
+    a third branch, whose waypoints lead up the -x side of the cylinder, past the leaf's end."""
+    from spatialmath import SE3
+    from KinematicTree import EndTip, TransverseRevolute
+    from makeKinematicTree import JointSpecificationTree, makeTubularKinematicTree
+
+    def joint(x, length=2., turn=0.):
+        limit = 2 * np.arctan(length / 2)
+        return TransverseRevolute(r=1., Pose=SE3(x, 0, 0) * SE3.Rz(turn), minAngle=-limit, maxAngle=limit)
+    spec = JointSpecificationTree(joint(0))
+    spec.addJoint(0, joint(40), relative=False)
+    leaf = joint(-distance, length, np.pi) if end == 'revolute' else EndTip(1., SE3(-distance, 0, 0) * SE3.Rz(np.pi), length, pathIndex=0)
+    spec.addJoint(0, leaf, relative=False)
+    spec.addJoint(0, joint(5), relative=False)
+    return makeTubularKinematicTree(spec)
+
+
+def testRoomForLeafEnds():
+    """No collision with the round end of a leaf, where bounding only the joint gave one."""
+    import makeKinematicTree as M
+    roundEndBall, before, count = M.roundEndBall, 0, 0
+    for length in (1.5, 2., 3., 4., 8.):
+        for distance in (8, 10, 12, 15, 20):
+            for end in ('revolute', 'tip'):
+                tree = treePastLeaf(length, distance, end)
+                assert tree.detectCollisions() == 0, (length, distance, end, tree.getCollidingPairs())
+                count += 1
+                try:
+                    M.roundEndBall = lambda leaf: leaf.boundingBall()
+                    before += treePastLeaf(length, distance, end).detectCollisions() > 0
+                finally:
+                    M.roundEndBall = roundEndBall
+    assert before > 0, "the trees no longer test this: none collides without the larger ball"
+    print(f"testRoomForLeafEnds: {count} trees without collisions, {before} of which collide without the larger ball")
+
+
 if __name__ == '__main__':
     testPointXhatToward()
+    testRoomForLeafEnds()
     testNeutralIsValid(int(sys.argv[1]) if len(sys.argv) > 1 else 25)
     print("All tests passed")

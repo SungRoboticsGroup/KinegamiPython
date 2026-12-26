@@ -1686,6 +1686,21 @@ First results, 'adaptive' with the defaults (`categoryBenchmark.py`; invalid cas
 - Times are from a loaded machine.
 
 ## Known issues
+- **The WAFR construction did not make room for leaves' round ends: fixed** (2026-12-26).  Everything built
+  later stays outside a cylinder grown around what is there, but for a leaf the cylinder only held the ball
+  through the rim of its flat end, sqrt((len/2)^2 + r^2), and the hemisphere reaches len/2 + r.  Tips and end
+  effectors (always round) had this gap before.  Now a leaf adds a ball that contains its hemisphere
+  (`makeKinematicTree.roundEndBall`).
+  - Why the other ends need nothing: at a joint's distal end the balls of the links leaving it hold a ball of
+    radius r there; the root's hemisphere is behind it and the tree grows forward; a new joint is placed
+    4 r past the cylinder's end, and its own hemispheres point sideways or away.
+  - A real failure, not only a gap in the argument: with parallel joint axes a later branch's waypoint tube ran
+    into a leaf's hemisphere (8 of 50 trees made for it, `test_wafrConstruction.testRoomForLeafEnds`); none
+    does now.  Rare: none of 400 random trees with long leaves collided even before.
+  - Branching trees are built slightly differently, so their lengths do not compare with earlier ones.
+  - 200 more random WAFR trees (seeds 1000-1199) are free of collisions in neutral.  Gimbal chains
+    (`KinematicChain.appendGeneralizedGimbal`) were only tested: 400, none colliding, 200 of them with
+    joints of 4 to 12 r.
 - **Kinegami's WAFR construction could break its own guarantee: fixed**
   (2026-12-25).  It promises a tree without collisions in the *neutral*
   configuration (not in others).  `KinematicTree.addJoint` chose a joint's xhat to

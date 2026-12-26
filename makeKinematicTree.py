@@ -60,6 +60,15 @@ def orientJoint(joint : Joint, planeNormal : np.ndarray):
     assert(np.dot(joint.Pose.R[:,0], planeNormal) >= -1e-6)
     assert(np.dot(joint.Pose.R[:,2], planeNormal) >= -1e-6)
 
+def roundEndBall(leaf : Joint) -> Ball:
+    # A ball around a leaf that also contains the hemisphere on its distal end, which counts for collisions
+    # (KinematicTree.isOutward). The hemisphere reaches length/2 + r from the joint's center, past its bounding
+    # ball, which only reaches the rim of a flat end: sqrt((length/2)^2 + r^2). A joint with children doesn't
+    # need this: the balls of the links leaving it contain a ball of radius r at its distal end. The root's
+    # hemisphere is behind it, and the tree only grows forward.
+    reach = norm(np.asarray(leaf.DistalDubinsFrame().t) - np.asarray(leaf.Pose.t)) + leaf.r
+    return Ball(leaf.Pose.t, max(reach, leaf.boundingRadius()))
+
 """
 Input: 
     jointSpecs, a tree of Joint objects interpreted as specifying their
@@ -160,6 +169,8 @@ def makeTubularKinematicTree(jointSpecs : JointSpecificationTree, plotSteps : bo
             plt.show(block=False)
         
         boundingCylinder.expandToIncludeBall(KT.Joints[jInKT].boundingBall())
+        if len(jointSpecs.Children[j]) == 0:
+            boundingCylinder.expandToIncludeBall(roundEndBall(KT.Joints[jInKT]))
         ball1,ball2 = KT.Links[jInKT].endBoundingBalls2r()
         boundingCylinder.expandToIncludeBall(ball1)
         boundingCylinder.expandToIncludeBall(ball2)
