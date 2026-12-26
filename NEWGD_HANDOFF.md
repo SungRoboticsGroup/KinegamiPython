@@ -891,7 +891,8 @@ the root cut back by its path window (the part within pi r along the path is
 not compared), recomputed from the current link lengths at every
 evaluation; parts shorter than 1e-5 are skipped, as KinematicTree does.
 
-**End caps.**  KinematicTree's tubes have flat ends (end discs): its
+**End caps.**  KinematicTree's tubes have flat ends (end discs), except the outward ends of the
+tree (the root's and the leaves', round since 2026-12-26): its
 collision test measures max(d1, d2), d1 the distance from one part's center
 line to the other part as a flat-ended solid, less the first part's radius
 (and d2 the other way round), and lets two parts touch end to end unless
@@ -1751,12 +1752,13 @@ Gradient-descent integration only; Kinegami's own known issues are in
   - Whole runs (old trees): seed202 converges at **251.3**; all 27 colliding starts are
     valid and converge, the other 26 at their earlier lengths.  Valid starts: 119 runs without the limit
     and 21 with it are all valid, converged and of the same length to 0.1%.
-- **Open: one contact point at a flat end is not enough** (2026-12-25).  `wafrNeutral202`
-  (10 joints, valid start) stops valid at 706.65, not a minimum (projected gradient 1.1).
-  Link j3 crosses the rim of the root joint's flat end in two places 1.9 r apart, which
-  push in directions 26 degrees apart.  `allSpots` leaves out spots at flat ends, so only
-  the deeper one is reported; repairing it makes the other the deeper, in turn.  Probably:
-  report both rim points.  1 of the 200 valid cases of `testCases.py`.
+- **A link lying across the root's end stalled a run: gone with round outward ends** (2026-12-26).
+  `wafrNeutral202` stopped valid at 706.65, not a minimum (projected gradient 1.1).  A straight part of link
+  j3 lay flat across the *outside* of the root's end disc: one contact 1.94 r long, with one minimum that
+  jumped between the disc's two edges, of which the optimizer saw one at a time (not two contacts, as first
+  noted here).  From the same start it now converges, valid, at 164.85 (`plotOutwardEnds.py`).  A link can no
+  longer lie on an outward end; long contacts elsewhere (two straight links side by side) could still do
+  this, but none has been seen.
 - **A run could crash in NewGD's least squares: fixed** (2026-12-25, NewGD `e8b1c25`).  seed282, 'always':
   numpy's `lstsq` (LAPACK gelsd) in `_bounded_gn_step` raised "SVD did not
   converge" on an ordinary, finite 54 x 86 system.  1 of 399 runs.  The exception
@@ -1783,6 +1785,14 @@ Gradient-descent integration only; Kinegami's own known issues are in
   quoted; the 10-tree end-to-end
   comparison (`save/refinement/endToEnd.md`) shows the direction (margin 0:
   total length 297.8 against 322.0).
+- **Outward ends are round** (user, 2026-12-26): the root's proximal end and every leaf's distal end have a
+  hemisphere that nothing else may enter, in `KinematicTree.collision` (`isOutward`, `JointHalf.roundEnds`,
+  `roundEndsReach`: no end-to-end exemption there) and in the clearance (`FrameObject.roundEnds`).  Flat ends
+  are for ends *inside* the tree, where round ones report overlaps between nearby tubes that the solids do
+  not have: 69 of 160 valid results would be called overlapping.  Outward, flat ends only let other parts use
+  the space just past the end (79 of the 160 did).  Tips and end effectors were round already.  Results
+  from before 2026-12-26 were made with flat outward ends and may be invalid by the present rule.  A root or
+  leaf that is a waypoint has no joint part, and its links' ends stay flat.  Tested by `testOutwardEnds`.
 - **Flat end caps (the default) are conservative end to end.**
   KinematicTree's exemption for parts touching end to end is not modelled;
   it decided no result on 100 trees.  Evaluation costs 2x the round one

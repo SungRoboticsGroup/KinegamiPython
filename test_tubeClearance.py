@@ -173,10 +173,26 @@ def referenceClearances(tree, configurations, pairs):
     return out
 
 
+def roundEnds(tube):
+    """Which ends of a part (start, end) are round: a joint half's outward one."""
+    return tube.roundEnds if isinstance(tube, JointHalf) else (False, False)
+
+
+def hemisphere(center, outward, radius, spacing):
+    """Points on the half of a sphere on the side of `outward` (a unit vector)."""
+    u = np.cross(outward, np.eye(3)[np.argmin(np.abs(outward))])
+    u /= np.linalg.norm(u)
+    v = np.cross(outward, u)
+    n = max(4, int(np.ceil(np.pi / 2 * radius / spacing)))
+    a = np.repeat(np.linspace(0, np.pi / 2, n + 1), 4 * n)
+    b = np.tile(np.arange(4 * n) * np.pi / (2 * n), n + 1)
+    return center + radius * (np.cos(a)[:, None] * outward + np.sin(a)[:, None] * (np.cos(b)[:, None] * u + np.sin(b)[:, None] * v))
+
+
 def tubeSurfaceSamples(tube, spacing, spokes=96, discRings=12):
-    """Points on a flat-ended tube's surface: rings around its center line
+    """Points on a tube's surface: rings around its center line
     every `spacing` (frames carried by parallel transport) and its two end
-    discs, filled (concentric rings and the center)."""
+    discs, filled (concentric rings and the center), or hemispheres where round."""
     line = tube.interpolate(density=1 / spacing)
     if len(line) < 2:
         return line
@@ -197,6 +213,9 @@ def tubeSurfaceSamples(tube, spacing, spokes=96, discRings=12):
     ring = np.cos(a)[None, :, None] * normals[:, None, :] + np.sin(a)[None, :, None] * binormals[:, None, :]
     points = [(line[:, None, :] + tube.r * ring).reshape(-1, 3)]
     for i in (0, -1):
+        if roundEnds(tube)[i]:
+            points.append(hemisphere(line[i], t[i] if i else -t[i], tube.r, spacing))
+            continue
         for rho in np.linspace(0, 1, discRings + 1)[:-1]:
             points.append(line[i] + tube.r * rho * ring[i])
     return np.vstack(points)
@@ -442,10 +461,11 @@ def testFlatReference():
             f"{roundOnly} overlap with round ends only")
 
 
-def flatDistance(prims, radius, X):
+def flatDistance(prims, radius, X, rounded=(False, False)):
     """The distance from points X to a flat-ended tube around prims, written
     independently of flatEndDistance: exact outside; inside, minus the depth
-    to the sides and the two end discs."""
+    to the sides and the two end discs.  rounded: which of its ends (start,
+    end) have a ball instead."""
     X = np.atleast_2d(X)
     prims = [p for p in prims if p.length > 1e-12]
     side, disc, ends = np.full(len(X), np.inf), np.full(len(X), np.inf), np.full(len(X), np.inf)
@@ -468,7 +488,11 @@ def flatDistance(prims, radius, X):
             d = np.hypot(axial, np.maximum(rho - radius, 0))
             disc = np.minimum(disc, d)
             if (k, e) in ((0, 0), (len(prims) - 1, 1)):
-                ends = np.minimum(ends, d)
+                if rounded[e]:                          # the ball beyond the end's plane; no surface there
+                    beyond = axial >= 0 if e else axial <= 0
+                    side = np.where(beyond, np.minimum(side, np.linalg.norm(rel, axis=1) - radius), side)
+                else:
+                    ends = np.minimum(ends, d)
     return np.where(side < 0, np.maximum(side, -ends), np.minimum(side, disc))
 
 
@@ -482,9 +506,9 @@ def exactFlatMeasure(tubeX, tubeY, keep=None):
     windowed pair) with exact flat-ended distances to Kinegami's own arcs and
     straights: dense samples of each center line, the best refined by bounded
     1-D minimization."""
-    def oneSided(primsRound, radiusRound, primsFlat, radiusFlat, capsule):
-        solid = ((lambda prims, radius, X: np.min([p.distance(np.atleast_2d(X)) for p in prims], axis=0) - radius) if capsule
-                 else flatDistance)
+    def oneSided(primsRound, radiusRound, primsFlat, radiusFlat, tube):
+        solid = ((lambda prims, radius, X: np.min([p.distance(np.atleast_2d(X)) for p in prims], axis=0) - radius) if isCapsule(tube)
+                 else lambda prims, radius, X: flatDistance(prims, radius, X, roundEnds(tube)))
         best = np.inf
         for p in primsRound:
             if p.length <= 1e-12:
@@ -500,8 +524,8 @@ def exactFlatMeasure(tubeX, tubeY, keep=None):
         return best - radiusRound
     X, Y = centerLine(tubeX), centerLine(tubeY)
     if keep is not None:
-        return oneSided(clip(Y, *keep), tubeY.r, X, tubeX.r, isCapsule(tubeX))
-    return max(oneSided(X, tubeX.r, Y, tubeY.r, isCapsule(tubeY)), oneSided(Y, tubeY.r, X, tubeX.r, isCapsule(tubeX)))
+        return oneSided(clip(Y, *keep), tubeY.r, X, tubeX.r, tubeX)
+    return max(oneSided(X, tubeX.r, Y, tubeY.r, tubeY), oneSided(Y, tubeY.r, X, tubeX.r, tubeX))
 
 
 def smallestFlatClearances(tree, configurations):
@@ -547,33 +571,42 @@ def sideSurface(prims, radius, spacing, spokes=180):
     return np.concatenate(out)
 
 
-def surfaceDistance(X, rX, Y, rY, spacing=0.02):
+def surfaceDistance(X, rX, Y, rY, spacing=0.02, roundX=(False, False), roundY=(False, False)):
     """The smallest signed distance from the side surface of either flat-ended
     tube, or the center of an end disc, to the other, by dense samples and flatDistance: independent of
-    flatEndDistance, and never below the true minimum."""
-    def centers(prims):
+    flatEndDistance, and never below the true minimum.  roundX, roundY: which of their ends are
+    round (their balls' own distances are not included: see trueMeasure)."""
+    def centers(prims, rounded):
         kept = [p for p in prims if p.length > 1e-12]
-        return np.array([kept[0].at(0.0), kept[-1].at(kept[-1].length)]).reshape(2, 3)
-    return min(flatDistance(Y, rY, np.concatenate([sideSurface(X, rX, spacing * rX), centers(X)])).min(),
-               flatDistance(X, rX, np.concatenate([sideSurface(Y, rY, spacing * rY), centers(Y)])).min())
+        return np.array([c for c, is_ in zip((kept[0].at(0.0), kept[-1].at(kept[-1].length)), rounded) if not is_]).reshape(-1, 3)
+    return min(flatDistance(Y, rY, np.concatenate([sideSurface(X, rX, spacing * rX), centers(X, roundX)]), roundY).min(),
+               flatDistance(X, rX, np.concatenate([sideSurface(Y, rY, spacing * rY), centers(Y, roundY)]), roundX).min())
 
 
 def trueMeasure(tubeX, tubeY, keep=None):
     """The distance between two parts as TreeClearance(trueDistance=True)
     defines it, on their exact center lines: (m, D), m from exactFlatMeasure,
-    D by surfaceDistance (a cut end is round; pairs with a capsule: m)."""
+    D by surfaceDistance (a cut end is round, as is an outward one; pairs with a capsule: m)."""
     m = exactFlatMeasure(tubeX, tubeY, keep)
     if isCapsule(tubeX) or isCapsule(tubeY):
         return m, m
     X, Y = centerLine(tubeX), centerLine(tubeY)
-    balls = []
+    roundX, roundY = roundEnds(tubeX), roundEnds(tubeY)
+    ownY = roundY
     if keep is not None:
         length = sum(p.length for p in Y)
         Y = clip(Y, *keep)
-        kept = [p for p in Y if p.length > 1e-12]
-        balls = [flatDistance(X, tubeX.r, point)[0] - tubeY.r
-                 for cut, point in ((keep[0] > 1e-9, kept[0].at(0.0)), (keep[1] < length - 1e-9, kept[-1].at(kept[-1].length))) if cut]
-    return m, max(m, min([surfaceDistance(X, tubeX.r, Y, tubeY.r)] + balls))
+        cut = keep[0] > 1e-9, keep[1] < length - 1e-9
+        ownY = tuple(b and not a for a, b in zip(cut, roundY))
+        roundY = tuple(a or b for a, b in zip(cut, roundY))
+
+    def balls(prims, radius, rounded, other, radiusOther, roundOther):
+        kept = [p for p in prims if p.length > 1e-12]
+        return [flatDistance(other, radiusOther, point, roundOther)[0] - radius
+                for is_, point in zip(rounded, (kept[0].at(0.0), kept[-1].at(kept[-1].length))) if is_]
+    # (a cut end is round only as seen from the other part: its own solid goes on there)
+    return m, max(m, min([surfaceDistance(X, tubeX.r, Y, tubeY.r, roundX=roundX, roundY=ownY)]
+                         + balls(Y, tubeY.r, roundY, X, tubeX.r, roundX) + balls(X, tubeX.r, roundX, Y, tubeY.r, roundY)))
 
 
 def smallestTrueClearances(tree, configurations):
@@ -804,6 +837,111 @@ def testFlatEndsGradient():
                 worst = max(worst, err)
         checked += len(changed)
     return f"{checked} changed pairs x all columns: max error {worst:.1e}"
+
+
+def treesNearEnds():
+    """Random three-joint trees whose third joint, and the link into it, pass near the
+    outward ends: the root's and the first leaf's."""
+    from KinematicTree import KinematicTree, TransverseRevolute, Prismatic
+    out = []
+    for seed in range(24):
+        rng = np.random.default_rng(seed)
+        np.random.seed(seed)                            # SE3.Rand
+
+        def joint(pose):
+            if rng.random() < 0.5:
+                return TransverseRevolute(r=r, Pose=pose, minAngle=-np.pi / 2, maxAngle=np.pi / 2)
+            return Prismatic(r=r, neutralLength=3, minLength=1, maxLength=5, Pose=pose)
+        try:
+            tree = KinematicTree(joint(SE3()), maxAnglePerElbow=np.pi / 10)
+            tree.addJoint(0, joint(SE3(9, 3, 2) * SE3.Rand()), relative=False, safe=False, fixedPosition=True, fixedOrientation=True)
+            node, end = (0, 'proximal') if seed % 2 else (1, 'distal')
+            half = JointHalf(tree.Joints[node], end)
+            center = half.endpoints()[0 if end == 'proximal' else 1]
+            outward = half.direction() * (-1 if end == 'proximal' else 1)
+            side = np.cross(outward, rng.standard_normal(3))
+            side /= np.linalg.norm(side)
+            tilt = rng.uniform(-1, 1)                   # from straight behind the end to beside it
+            away = np.cos(tilt) * outward + np.sin(tilt) * side
+            pose = SE3(center + rng.uniform(1.0, 2.6) * r * away) * SE3.Rand()
+            tree.addJoint(0, joint(pose), relative=False, safe=False, fixedPosition=True, fixedOrientation=True)
+        except ValueError:                              # a link that cannot be built
+            continue
+        out.append((seed, tree, (node, end)))
+    return out
+
+
+def testOutwardEnds():
+    """The tree's outward ends (the root's proximal, a leaf's distal) are round, in KinematicTree
+    and in the clearance; ends inside the tree are flat.  On random joints and links near outward
+    ends: KinematicTree.collision and the clearance's sign agree (no exemption at a round end), the
+    clearance matches exactFlatMeasure, the ball alone never overlaps where the clearance is
+    positive, and gradients match finite differences."""
+    counts, worst, worstGradient, gradients = dict(pairs=0, atEnd=0, collide=0, clear=0, onlyRound=0), 0.0, 0.0, 0
+    for seed, tree, (node, end) in treesNearEnds():
+        structure = tree.buildCollisionMatrices()
+        for k, (kind, i, which) in enumerate(structure.objects):
+            if kind == 'half':
+                expected = (which == 'proximal' and i == 0, which == 'distal' and not tree.Children[i])
+                assert tree.collisionObjectTube(structure, k).roundEnds == expected, (seed, i, which)
+        configs = [[0.0] * len(tree.Joints)]
+        flat, model, pairs = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True)
+        true, _, _ = buildTreeClearance(tree, configs, spacing=SPACING, flatEnds=True, trueDistance=True)
+        q0 = model.get_q().copy()
+        base, baseTrue = flat.evaluate(q0), true.evaluate(q0)
+        moved = copy.deepcopy(tree)
+        moved.setConfiguration(configs[0])
+        ends = []
+        for p, cand in enumerate(checkedPairs(moved, pairs)):
+            if cand is None or not base.clearance[0, p] < r:
+                continue
+            _, _, tx, ty, keep = cand
+            f, where = base.clearance[0, p], f"seed {seed}, {flat.pairLabels[p]}: {base.clearance[0, p]:.5f}"
+            exact = exactFlatMeasure(tx, ty, keep)
+            worst = max(worst, abs(f - exact))
+            assert abs(f - exact) < 6e-4 * r, f"{where} vs exact {exact:.5f}"
+            _, D = trueMeasure(tx, ty, keep)
+            if D > 0.02 * r and f < TreeClearance.TRUE_REACH_RADII[0] * r:
+                assert -1e-3 * r < baseTrue.clearance[0, p] - D < 6e-4 * r, f"{where}, true {baseTrue.clearance[0, p]:.5f} vs {D:.5f}"
+            counts['pairs'] += 1
+            # the pair's distance at the outward end's ball
+            touching = [(tube, other) for tube, other in ((tx, ty), (ty, tx)) if isinstance(tube, JointHalf) and tube.joint is moved.Joints[node]
+                        and tube.which == end and any(tube.roundEnds)]
+            if not touching or keep is not None:
+                continue
+            (tube, other), = touching
+            ball = flatDistance(centerLine(other), other.r, tube.endpoints()[0 if end == 'proximal' else 1], roundEnds(other))[0] - r
+            if ball > r / 2:
+                continue
+            counts['atEnd'] += 1
+            assert ball >= f - 6e-4 * r or f < 0, f"{where}: ball {ball:.5f}"
+            collides = moved.collision(tx, ty, keepArc2=keep) is not None
+            if ball < -2e-3 * r:
+                assert collides and f < 0, f"{where}: the ball overlaps by {-ball:.4f}, KinematicTree {collides}"
+                asFlat = [JointHalf(t.joint, t.which) if isinstance(t, JointHalf) else t for t in (tx, ty)]
+                counts['onlyRound'] += moved.collision(*asFlat) is None
+            elif f > 2e-3 * r:
+                assert not collides, f"{where}: KinematicTree collides"
+            counts['collide' if collides else 'clear'] += 1
+            ends.append(p)
+        h = 1e-6
+        inside = np.nonzero((q0 > model.q_min + 1e-5) & (q0 < model.q_max - 1e-5))[0]
+        for col in inside if ends else ():
+            qp, qm = q0.copy(), q0.copy()
+            qp[col] += h
+            qm[col] -= h
+            for clearance, at in ((flat, base), (true, baseTrue)):
+                a, b = clearance.evaluate(qp).clearance[0, ends], clearance.evaluate(qm).clearance[0, ends]
+                here = at.clearance[0, ends]
+                shallow = (here > -0.1 * r) | (clearance is flat)
+                got = at.gradient[0, ends, col]
+                sides = np.array([(a - here) / h, (here - b) / h])       # at a kink either side's slope will do
+                error = np.maximum(0, np.maximum(got - sides.max(axis=0), sides.min(axis=0) - got))[shallow]
+                gradients += len(error)
+                assert np.all(error < 1e-2), f"seed {seed}, column {col}: {error} {got}"
+                worstGradient = max([worstGradient, *error])
+    assert counts['collide'] >= 5 and counts['clear'] >= 3 and counts['onlyRound'] >= 3 and gradients > 100, (counts, gradients)
+    return f"{counts}: to {worst:.1e} of the exact measure; {gradients} derivatives to {worstGradient:.1e}"
 
 
 def testSurfaceDistance():
@@ -1084,7 +1222,7 @@ def testContactSpots():
 if __name__ == '__main__':
     import runRecord
     runRecord.temporaryRecordRoot()             # run records, deleted at exit
-    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testSurfaceDistance, testTrueDistance, testCutoff, testRiskySet, testContactSpots]
+    tests = [testGeometry, testGradient, testCollisionVerdicts, testOptimizedTree, testSamplePoints, testFlatReference, testFlatDistance, testFlatEnds, testWholeJoints, testFlatEndsGradient, testOutwardEnds, testSurfaceDistance, testTrueDistance, testCutoff, testRiskySet, testContactSpots]
     failed = 0
     for test in tests:
         start = time.time()

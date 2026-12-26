@@ -20,11 +20,16 @@ def transverse(h, pose):
     tmax = 2 * np.arctan(h / r)  # the range a transverse revolute of half-length h allows
     return TransverseRevolute(r=r, Pose=pose, minAngle=-tmax, maxAngle=tmax)
 
-def adjacentRevolutes(hs, twists=None):
+class InnerTree(KinematicTree):
+    # as if the tree went on beyond both ends: no end is outward, so every joint half is flat-ended
+    def isOutward(self, node, which):
+        return False
+
+def adjacentRevolutes(hs, twists=None, Tree=InnerTree):
     # Transverse revolutes of half-lengths hs in a row along x, each starting where the previous one ends
     # (empty links between them); twists: rotation of each one's axis about the path (default 0: all bend about z)
     twists = twists if twists is not None else [0] * len(hs)
-    tree = KinematicTree(transverse(hs[0], SE3()))
+    tree = Tree(transverse(hs[0], SE3()))
     x = hs[0]
     for i, h in enumerate(hs[1:]):
         x += h
@@ -49,7 +54,13 @@ def solidPoints(half, ns=120, nr=8, nphi=36):
     rho = (np.arange(1, nr + 1) / nr)[None, :, None, None] * (1 - 1e-9) * half.r
     phi = np.linspace(0, 2 * np.pi, nphi, endpoint=False)[None, None, :, None]
     points = (a + s * (b - a)) + rho * (np.cos(phi) * u + np.sin(phi) * v)
-    return np.vstack([points.reshape(-1, 3), a + s.reshape(-1, 1) * (b - a)])
+    solid = [points.reshape(-1, 3), a + s.reshape(-1, 1) * (b - a)]
+    # the ball on an outward end (JointHalf.roundEnds): shells of points spread evenly over the sphere
+    k = np.arange(4000) + 0.5
+    polar, turn = np.arccos(1 - 2 * k / 4000), np.pi * (1 + 5 ** 0.5) * k
+    sphere = np.stack([np.sin(polar) * np.cos(turn), np.sin(polar) * np.sin(turn), np.cos(polar)], axis=1)
+    solid += [end + rho_ * sphere for end, isRound in zip((a, b), half.roundEnds) if isRound for rho_ in rho.ravel()]
+    return np.vstack(solid)
 
 def solidOverlap(half1, half2):
     # ground truth: how deep the sampled solid of either half reaches into the other (positive = overlap)
@@ -57,7 +68,7 @@ def solidOverlap(half1, half2):
 
 def truthPairs(tree, threshold):
     # pairs of joints (index order) with halves whose solids overlap by more than threshold
-    halves = [(i, JointHalf(tree.Joints[i], w)) for i in range(len(tree.Joints)) for w in ('proximal', 'distal')]
+    halves = [(i, JointHalf(tree.Joints[i], w, outward=tree.isOutward(i, w))) for i in range(len(tree.Joints)) for w in ('proximal', 'distal')]
     return sorted({(i, j) for i, a in halves for j, b in halves if i < j and solidOverlap(a, b) > threshold})
 
 def checkerPairs(tree):
@@ -97,7 +108,7 @@ def testShortJointElbow():
     check(f"short joint (h = 0.6r) at full range: its elbow reaches {elbow:.3f}r into the part before it, "
           f"not counted ({tree.getCollidingPairs()})", elbow > 0.1 and tree.getCollidingPairs() == [])
 
-def testRandomAgainstSolids(trials=60):
+def testRandomAgainstSolids(trials=60, Tree=InnerTree):
     # Random adjacent pairs and triples of joints with ranges of at least +-90 degrees (h >= r, where a bent
     # joint's elbow stays within the joint), random twists between their axes and random states: the checker
     # must agree with the sampled solids, except within a band around touching that sampling can't resolve.
@@ -112,13 +123,13 @@ def testRandomAgainstSolids(trials=60):
             twists, fractions = RNG.uniform(-np.pi, np.pi, n), RNG.uniform(-1, 1, n)
         else:
             twists, fractions = RNG.uniform(-0.3, 0.3, n), RNG.uniform(0.7, 1, n)
-        tree = bent(adjacentRevolutes(hs, [0] + list(twists[1:])), fractions)
+        tree = bent(adjacentRevolutes(hs, [0] + list(twists[1:]), Tree), fractions)
         found = checkerPairs(tree)
         definite, possible = truthPairs(tree, 0.01), truthPairs(tree, -0.01)
         overlapping += bool(definite)
         if not (set(definite) <= set(found) <= set(possible)):
             disagreements.append((np.round(hs, 2), found, definite, possible))
-    check(f"{trials} random adjacent pairs and triples ({overlapping} with solids overlapping by over 0.01r): "
+    check(f"{trials} random adjacent pairs and triples, {'round outward ends' if Tree is KinematicTree else 'flat ends'} ({overlapping} with solids overlapping by over 0.01r): "
           f"checker agrees with the solids ({disagreements})", not disagreements)
 
 def testUTurnTangency():
@@ -187,7 +198,9 @@ def testCylinderSdf():
 
 def testRimFalsePositive():
     # A link passing beside the rim of a joint's flat end, clear of it by 0.035r in the sampled solids, which the
-    # former joint-half sdf counted as a collision (scan of saved trees, 2026-11-27)
+    # former joint-half sdf counted as a collision (scan of saved trees, 2026-11-27). As that end is the root's
+    # outward one, it is round since 2026-12-26 and the link is inside its hemisphere: the tree now collides, and
+    # the end measured as a flat one does not.
     path = os.path.join("Trials Before Experiments", "2026.11.22_02.00.54_Sweep_Joints4_Seeds0-7", "seed2",
                         "multiscale_straight_align10_power2", "224.2343807220459_2.tree")
     if not os.path.exists(path):
@@ -199,13 +212,15 @@ def testRimFalsePositive():
         if not isWaypoint(tree.Joints[i]):
             tree.setJointState(i, config[i])
     pairs = tree.getCollidingPairs()
-    check(f"link 2 beside the rim of joint 0's proximal end, 0.035r clear: no collision ({pairs})",
-          ((0, 'Joint'), (2, 'Link')) not in pairs)
+    flat = tree.collision(JointHalf(tree.Joints[0], 'proximal'), tree.Links[2]) is not None
+    check(f"link 2 beside the rim of joint 0's proximal end, 0.035r clear of the flat end: no collision with it ({flat}), "
+          f"one with the round outward end ({pairs})", not flat and ((0, 'Joint'), (2, 'Link')) in pairs)
 
 if __name__ == "__main__":
     testFixedCases()
     testShortJointElbow()
     testRandomAgainstSolids()
+    testRandomAgainstSolids(Tree=KinematicTree)
     testUTurnTangency()
     testBranchSiblings()
     testSavedTrees()

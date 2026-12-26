@@ -839,6 +839,12 @@ class Tip(Joint):
         self.pidx = pathIndex
         super().__init__(r, length, Pose, 0)
         self.forward = closesForward
+
+    @property
+    def roundEnds(self) -> tuple:
+        # which end (start, end in path order) is outward, so that what its ball overlaps always counts as a
+        # collision (KinematicTree.roundEndsReach)
+        return (not self.forward, self.forward)
     
     def __repr__(self):
         return f"Tip(r={repr(self.r)}, Pose={repr(self.Pose)}, length={repr(self.neutralLength)}, closesForward={repr(self.forward)}, pathIndex={repr(self.pidx)})"
@@ -1204,6 +1210,8 @@ class EndEffector(Joint):
 
     def boundingBall(self) -> Ball:
         return Ball(self.Pose.t, self.boundingRadius())
+
+    roundEnds = (False, True)       # the tool end is outward (as Tip.roundEnds)
 
     def collisionCylinder(self) -> Cylinder:
         """The geometry used for collision detection (see the TODO(collision) note in the class docstring)."""

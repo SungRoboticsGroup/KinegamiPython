@@ -35,15 +35,19 @@ class JointHalf:
     to its center, and the distal half from its center to its distal end (for a prismatic joint, which doesn't
     bend, the split is at the midpoint of its current ends). The two halves belong to different rigid bodies:
     the proximal half moves with the links coming into the joint, the distal half with the links leaving it.
-    Each half is a flat-ended cylinder: flat at the split and at its outer end (for prismatic joints too,
-    whose own sdf still has round ends: see the TODO in Prismatic.sdf). Provides what KinematicTree.collision
-    needs from a tube.
+    Each half is a cylinder, flat at the split and at its outer end (for prismatic joints too, whose own sdf
+    still has round ends: see the TODO in Prismatic.sdf), unless that end is outward: at the end of the tree
+    (the root's proximal end, a leaf's distal end), where a hemisphere of radius r is added that nothing else
+    may enter. Flat ends are for the ends inside the tree, where a round one would overlap nearby tubes that
+    the solids don't. Provides what KinematicTree.collision needs from a tube.
+    roundEnds: whether its start and end (in path order) are round.
     """
-    def __init__(self, joint, which : str):
+    def __init__(self, joint, which : str, outward : bool = False):
         assert which in ('proximal', 'distal')
         self.joint = joint
         self.which = which
         self.r = joint.r
+        self.roundEnds = (outward and which == 'proximal', outward and which == 'distal')
 
     def __repr__(self):
         return f"JointHalf({self.which} half of {type(self.joint).__name__})"
@@ -74,10 +78,10 @@ class JointHalf:
         return xp.asarray(a.reshape(1, 3) + np.linspace(0, 1, n).reshape(-1, 1) * (b - a).reshape(1, 3))
 
     def sdf(self, point : ArrayLike, xp : ModuleType = np) -> ArrayLike:
-        # flat at both ends, exact on both sides (also beside the rims: since 2026-11-27, replacing the maximum
+        # exact on both sides of a flat end (also beside the rims: since 2026-11-27, replacing the maximum
         # of a capsule's distance and the end planes, which underestimated it there)
         a, b = self.endpoints()
-        return sdf_cylinder(xp, point, a, b, self.r)
+        return sdf_cylinder(xp, point, a, b, self.r, flatStart=not self.roundEnds[0], flatEnd=not self.roundEnds[1])
 
     def boundingBox(self, xp : ModuleType = np) -> ArrayLike:
         a, b = self.endpoints()
@@ -1016,8 +1020,14 @@ class KinematicTree(Generic[F]):
         if kind == 'link':
             return self.Links[node]
         if kind == 'half':
-            return JointHalf(self.Joints[node], which)
+            return JointHalf(self.Joints[node], which, outward=self.isOutward(node, which))
         return self.Joints[node]
+
+    def isOutward(self, node : int, which : str) -> bool:
+        # Whether a joint's 'proximal' or 'distal' end is an end of the whole tree: the root's proximal end, or a
+        # leaf's distal end. These are round for collisions (see JointHalf; tips and end effectors: Tip.roundEnds).
+        # A root or leaf that is a waypoint has no collision object, and its links' ends stay flat.
+        return self.Parents[node] == -1 if which == 'proximal' else len(self.Children[node]) == 0
 
     def collisionObjectIntervals(self, structure : CollisionStructure, tubes) -> list:
         # [(start, end)] of each object along the path from the root (the root joint's proximal end is at 0)
@@ -1324,12 +1334,33 @@ class KinematicTree(Generic[F]):
             # near its closest point reaches inside the other. (This replaced a test of whether either closest
             # point is behind the other's end plane, which is true anywhere in a half-space, e.g. beside a
             # joint folded far enough that its end comes back near the part before it.)
-            isTrueCollision = discs_cross(circle1, circle2) \
+            isTrueCollision = self.roundEndsReach(tube1, tube2, allPoints2 if keepArc2 is None else points2, contact) \
+                        or self.roundEndsReach(tube2, tube1, points1, contact, keepArc2) \
+                        or discs_cross(circle1, circle2) \
                         or self.crossSectionsReach(tube1, points1, closest1, tube2, contact) \
                         or self.crossSectionsReach(tube2, allPoints2, closest2, tube1, contact)
             if not isTrueCollision:
                 return None
         return closest1, minDist1to2, closest2, minDist2to1
+
+    @staticmethod
+    def roundEndsReach(tube, other, otherPoints, contact, keepArc=None) -> bool:
+        # Whether the ball on a round (outward) end of tube reaches inside other (deeper than contact), near the
+        # center-line samples otherPoints that count. Such a ball is part of the tube's solid, so this is a real
+        # overlap. keepArc: the stretch of tube that counts, as in collision (keepArc2).
+        ends = getattr(tube, 'roundEnds', (False, False))
+        if not any(ends):
+            return False
+        if isinstance(tube, JointHalf):
+            centers = tube.endpoints()
+        else:
+            centers = np.asarray(tube.ProximalDubinsFrame().t), np.asarray(tube.DistalDubinsFrame().t)
+        counts = (True, True) if keepArc is None else (keepArc[0] <= 1e-9, keepArc[1] >= tube.length() - 1e-9)
+        for isRound, center, counted in zip(ends, centers, counts):
+            if isRound and counted and float(other.sdf(center.reshape(1, 3))[0]) - tube.r < contact \
+                    and np.min(norm(otherPoints - center, axis=1)) - tube.r - other.r < contact:
+                return True
+        return False
 
     @staticmethod
     def crossSectionsReach(tube, points, closestPoint, other, contact, spacingRadii=0.125, rings=4, spokes=24) -> bool:

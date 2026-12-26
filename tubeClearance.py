@@ -197,11 +197,14 @@ class FrameObject:
     of ends in different bodies), densified to `samples` points by arc length.
     Its samples' parameter is the fraction of its length.  capsule: round at
     both ends also with flatEnds (whole joints: tips and end effectors, as
-    their sdf in KinematicTree.collision)."""
+    their sdf in KinematicTree.collision).  roundEnds: which of a joint half's
+    ends (start, end) are, those outward at the root and the leaves
+    (KinematicTree.isOutward)."""
     vertices: list
     radius: float
     samples: int
     capsule: bool = False
+    roundEnds: tuple = (False, False)
 
 
 @dataclass
@@ -822,10 +825,11 @@ class TreeClearance:
     end disc included, so the value stays continuous as a center line passes
     through an end.
     Whole joints (tips, end effectors) are capsules, here as in
-    KinematicTree.collision.
+    KinematicTree.collision, and the outward ends of the tree (the root's
+    proximal end, a leaf's distal end) are round (FrameObject.roundEnds).
     KinematicTree.collision also lets two parts touch end to end (closest
     points within r of an end of each) unless their end discs cross or a cross
-    section of one reaches the other; that yes/no exemption is not modelled
+    section of one reaches the other; that yes/no exemption (never for what an outward end's ball reaches) is not modelled
     (conservative).  Pairs farther apart than FLAT_REACH_RADII radii (round)
     keep the round clearance, a lower bound (an optimizer only needs the pairs
     near contact).
@@ -948,6 +952,11 @@ class TreeClearance:
                     largest = max(largest, float(np.linalg.norm(np.diff(points, axis=0), axis=1).max()))
         return largest
 
+    def _flatAt(self) -> np.ndarray:
+        """(objects, 2): whether each object's start and end are flat (with flatEnds)."""
+        return np.array([[not (getattr(obj, 'capsule', False) or round_) for round_ in getattr(obj, 'roundEnds', (False, False))]
+                         for obj in self.objects], dtype=bool).reshape(-1, 2)
+
     def _flatValues(self, n, views, viewC, viewK, frames, edgeBase, origins, windowed, window, radius, rows, closest,
                     round_, frameSamples=None):
         """Phase 2b of evaluate: the pairs whose flat-ended clearance exceeds
@@ -956,7 +965,7 @@ class TreeClearance:
 
         A one-sided value (a center line against the other part's flat-ended
         solid) equals the round clearance unless the round closest point on the
-        flat part is at a physical end with the other point beyond its plane,
+        flat part is at a flat physical end with the other point beyond its plane,
         or the other center line enters the solid, so only those are computed,
         all at once (flatEndDistance), over the whole of both parts."""
         fc, fp, fva, fvb, ka, kb = rows
@@ -967,8 +976,10 @@ class TreeClearance:
         near = round_ <= self.FLAT_REACH_RADII * np.maximum(radius[ka], radius[kb])
         d = np.linalg.norm(pa - pb, axis=1)
 
+        flatAt = self._flatAt()
+
         def differs(v, seg, u, k):
-            atEnd = ((seg == 0) & (u <= 1e-9)) | ((seg == count[v] - 2) & (u >= 1 - 1e-9))
+            atEnd = ((seg == 0) & (u <= 1e-9) & flatAt[k, 0]) | ((seg == count[v] - 2) & (u >= 1 - 1e-9) & flatAt[k, 1])
             return near & (atEnd | (d <= radius[k] * (1 + 1e-3)))
         # (flat part b, round a: only without a window), (flat part a, round b);
         # against a capsule the one-sided value is the round clearance
@@ -987,7 +998,8 @@ class TreeClearance:
         keys, inverse = np.unique(np.concatenate([kRound + K * c, kFlat + K * c]), return_inverse=True)
         tx, ty = inverse[:len(f)], inverse[len(f):]
         configured = self._configuredPieces(keys, edgeBase, origins, frameSamples)
-        tubes = Tubes([shape.pieces for shape in configured], radius[keys % K])
+        tubes = Tubes([shape.pieces for shape in configured], radius[keys % K],
+                      [getattr(self.objects[k], 'roundEnds', (False, False)) for k in keys % K])
         total = tubes.S[np.arange(len(keys)), -1]
         lo, hi = np.zeros(len(f)), total[tx].copy()
         dArc = {}                                       # (row, end) -> d(cut point)/dq along the tangent
@@ -1074,7 +1086,7 @@ class TreeClearance:
         # every object needed, whole, then the cut ones (b's kept stretch, round where cut)
         keys, inverse = np.unique(np.concatenate([ka[f] + K * c, kb[f] + K * c]), return_inverse=True)
         shapes = self._configuredPieces(keys, edgeBase, origins, frameSamples)
-        chains, radii, roundEnds = [shape.pieces for shape in shapes], list(radius[keys % K]), [(False, False)] * len(keys)
+        chains, radii, roundEnds = [shape.pieces for shape in shapes], list(radius[keys % K]), [getattr(self.objects[k], 'roundEnds', (False, False)) for k in keys % K]
         shapeOf = list(range(len(keys)))
         source = [(range(len(chain)), [0.0] * len(chain)) for chain in chains]   # per piece: its whole piece, and start
         ta, tb = inverse[:F].copy(), inverse[F:].copy()
@@ -1093,7 +1105,7 @@ class TreeClearance:
             source.append((index, start))
             shapeOf.append(whole)
             radii.append(radii[whole])
-            roundEnds.append((0 in cuts[i], 1 in cuts[i]))
+            roundEnds.append(tuple(e in cuts[i] or roundEnds[whole][e] for e in (0, 1)))
         tubes = Tubes(chains, radii, roundEnds)
 
         # m is the true distance if the contact it measures, the center-line
@@ -1137,7 +1149,7 @@ class TreeClearance:
         for j, i in enumerate(search):                  # the ball on a cut end moves with the cut
             if ball[j]:
                 end = int(along[j] > 0)
-                moves = cuts[i][end][1]
+                moves = cuts[i][end][1] if end in cuts.get(i, {}) else None     # (or an outward end)
                 if moves is not None:
                     outward = tubes.discN[tx[j], piece[j], end]
                     Jx[j] += np.outer(outward if end else -outward, moves)
@@ -1431,11 +1443,13 @@ class TreeClearance:
                 ka, kb = pairA[fp[k]], pairB[fp[k]]
                 capsule = np.array([getattr(obj, 'capsule', False) for obj in self.objects])
 
-                def atEnd(v, seg, u):
-                    return ((seg == 0) & (u <= 1e-9)) | ((seg == count[v] - 2) & (u >= 1 - 1e-9))
-                notFlat = ~capsule[ka] & (atEnd(fva[k], ia[k], s[k]) | (d[k] <= radius[ka] * (1 + 1e-3)))
+                flatAt = self._flatAt()
+
+                def atEnd(v, seg, u, obj):
+                    return ((seg == 0) & (u <= 1e-9) & flatAt[obj, 0]) | ((seg == count[v] - 2) & (u >= 1 - 1e-9) & flatAt[obj, 1])
+                notFlat = ~capsule[ka] & (atEnd(fva[k], ia[k], s[k], ka) | (d[k] <= radius[ka] * (1 + 1e-3)))
                 # (a windowed pair's b is round)
-                notFlat |= ~capsule[kb] & ~windowed[fc[k], fp[k]] & (atEnd(fvb[k], ib[k], t[k])
+                notFlat |= ~capsule[kb] & ~windowed[fc[k], fp[k]] & (atEnd(fvb[k], ib[k], t[k], kb)
                                                                     | (d[k] <= radius[kb] * (1 + 1e-3)))
                 others = others[~notFlat]
             order = np.concatenate([np.array(lowest, dtype=int), others])
@@ -1653,7 +1667,9 @@ def buildTreeClearance(tree: KinematicTree, configurations: Optional[list] = Non
         # sampled for its longest configuration (a prismatic joint's parts
         # lengthen with its state), so no configuration is sampled more sparsely
         length = max(t.collisionObjectTube(structure, k).length() for t in configuredTrees)
-        objects.append(FrameObject(vertices, joint.r, max(2, int(np.ceil(length / spacing)) + 1), capsule=kind != 'half'))
+        objects.append(FrameObject(vertices, joint.r, max(2, int(np.ceil(length / spacing)) + 1), capsule=kind != 'half',
+                                   roundEnds=((which == 'proximal' and tree.isOutward(node, which)),
+                                              (which == 'distal' and tree.isOutward(node, which))) if kind == 'half' else (False, False)))
 
     # Pairs, oriented (other, cut) as collisionCandidates orients a windowed
     # pair; for pairs along one path, which part is cut and from which end.
