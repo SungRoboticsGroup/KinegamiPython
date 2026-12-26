@@ -1733,7 +1733,47 @@ Results, 'adaptive' with the defaults and round outward ends (`categoryBenchmark
 - WAFR cases with a changed start mostly end within 1% as well; the largest changes are other minima, in both
   directions (wafrTree207 47.0 -> 69.2, wafrTree236 55.1 -> 49.4), besides wafrNeutral202, 706.7 -> 164.8.
 
+### 'staged' against 'adaptive' by category (`categoryBenchmark.py --against stagedSpots`, 2026-12-26)
+From the same starts, 10 runs at once in both; ratios are staged / adaptive, lengths over all cases of a category:
+
+| category | valid and converged, staged | total length | shorter / longer by over 1% | range | total time | median time | fell back |
+|---|---|---|---|---|---|---|---|
+| gimbalChain | 40 of 40 | 0.995 | 7 / 1 | 0.94-1.01 | 1.3x | 0.75x | 4 |
+| randomChain | 40 of 40 | 0.995 | 8 / 4 | 0.87-1.23 | 4.0x | 2.1x | 5 |
+| wafrNeutral | 40 of 40 | **0.82** | 22 / 1 | 0.31-1.11 | 1.3x | 0.80x | 7 |
+| wafrTree | 39 of 40 | **0.91** | 14 / 3 | 0.56-1.28 | 1.3x | 0.90x | 11 of 39 |
+| randomTree | 40 of 40 | 0.97 | 11 / 4 | 0.75-1.22 | 5.1x | 1.4x | 12 |
+
+- wafrTree206 ended without a result: its process ran out of memory and was killed ("Known issues").  It is left
+  out of the ratios.
+- staged is much shorter on WAFR trees (wafrNeutral221 111.6 -> 34.8), a little on random trees, and makes
+  almost no difference on chains.  It is not always shorter: 13 of 199 are over 1% longer.
+- Where its two-stage run gives up it falls back to the adaptive search and returns adaptive's result, having
+  spent the time of both.  Those 39 cases take most of the extra time, except on random chains.  On the
+  other cases its total time is 0.85x and 0.75x adaptive's on wafrNeutral and wafrTree, 1.1x and 1.2x on gimbal
+  chains and random trees, and 3.2x on random chains.
+- Taking the shorter of the two results would give 0.994, 0.981, 0.819, 0.898 and 0.970 of adaptive's length:
+  little more than staged alone, except on random chains.
+
 ## Known issues
+- **A run that gives up can use up the machine's memory: open** (2026-12-26, wafrTree206 with 'staged').  Not the
+  inner loop but NewGD's final pass, after the run has already given up:
+  - The two-stage run starts from the length-only result, in deep overlap (1.8 r), finds no feasible state in 20
+    outer steps, and `FeasibleWithin` stops it.  By then the inner loop has traded node conditions for overlap:
+    ||e|| went from 0 to 4.6, and the overlap stayed at 1.4-1.7 r.
+  - The final pass assumes a run that gave up "holds the initial state".  That is true of the divergence guard, which
+    restores it, but not of `FeasibleWithin`.  So it starts at ||e|| = 4.6 and takes full Gauss-Newton steps on the
+    node conditions alone, never checking that a step reduces them.  Here they diverge: turning a joint moves
+    what is beyond it in proportion to the links' lengths, so each step that lengthens them makes the next worse
+    (largest variable 5 -> 1.6e4 in 32 steps, and on to 2e5).
+  - The clearance samples center lines every r/20, so its memory follows the length: 12.8 GB, and the kernel killed
+    the process (`adaptiveSpeedStudy.py` then waits forever for that worker).  Ordinary runs, repairs of colliding
+    starts included, peak at about 200-350 MB, 200 of it the loaded libraries.
+  - 26 of the 200 staged runs gave up this way; the final pass settled in the other 25, whose result is discarded anyway.
+    With a memory limit the error is caught and the fallback gives adaptive's result (54.94, valid).
+  - Fix, tried on a copy of NewGD (not made): restore the initial state there too (`model.set_q(best_feasible_q)` when no
+    state was feasible).  Four such runs, wafrTree206 included, then return their start, ||e|| about 1e-15, peak 202-213 MB; a
+    run that converges is unchanged.  No threshold for "running away" is needed.
 - **The WAFR construction did not make room for leaves' round ends: fixed** (2026-12-26).  Everything built
   later stays outside a cylinder grown around what is there, but for a leaf the cylinder only held the ball
   through the rim of its flat end, sqrt((len/2)^2 + r^2), and the hemisphere reaches len/2 + r.  Tips and end

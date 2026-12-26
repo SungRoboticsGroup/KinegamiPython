@@ -7,7 +7,12 @@ Reads adaptiveSpeedStudy.py outputs, one DIR per category (DIR's last part, or
 allChains: seeds 300-339 are the gimbalChain cases), with variant 'spots'
 (the default 'adaptive').  Valid and invalid cases are never pooled.  For the
 valid categories the result must be valid; for 'invalid' that is a repair, which
-nothing promises."""
+nothing promises.
+
+    ... categoryBenchmark.py DIR [DIR ...] --against stagedSpots [--out FILE.png]
+
+compares that variant with 'spots' instead, from the same starts: where each
+result is valid, length and time per case, and how that variant found it."""
 import argparse
 import os
 
@@ -21,11 +26,61 @@ from adaptiveSpeedStudy import load
 from keepValidStudy import validResult
 
 
+def against(folders, other, out):
+    fig, axes = plt.subplots(1, len(folders), figsize=(3.1 * len(folders) + .5, 4.2), sharey=True, squeeze=False)
+    print(f"| category | pairs | valid, {other} / spots | converged | length {other} / spots: median (range) | in total | "
+          "shorter by over 1% | longer by over 1% | time, total | time, median | found by |\n|" + '---|' * 11)
+    details = []
+    for ax, folder in zip(axes[0], folders):
+        category = os.path.basename(folder.rstrip('/'))
+        R = {(r['label'], r['variant']): r for r in load(folder) if 'error' not in r}
+        names = sorted(n for n, v in R if v == other and (n, 'spots') in R)
+        P = [(R[n, other], R[n, 'spots']) for n in names]
+        both = [(a, b) for a, b in P if validResult(a) and validResult(b)]
+        if not both:
+            print(f'| {category} | {len(P)} | no valid pair yet |')
+            continue
+        ratio = np.array([a['links'] / b['links'] for a, b in both])
+        ended = [(a, b) for a, b in P if 'timeout' not in a and 'timeout' not in b]
+        time = np.array([[a['seconds'], b['seconds']] for a, b in ended])
+        found = {}
+        for a, _ in ended:
+            found[a['strategy']] = found.get(a['strategy'], 0) + 1
+        print(f"| {category} | {len(P)} | {sum(validResult(a) for a, _ in P)} / {sum(validResult(b) for _, b in P)} | "
+              f"{sum(a.get('converged', False) for a, _ in P)} / {sum(b.get('converged', False) for _, b in P)} | "
+              f"{np.median(ratio):.3f} ({ratio.min():.2f}-{ratio.max():.2f}) | {sum(a['links'] for a, _ in both) / sum(b['links'] for _, b in both):.3f} | "
+              f"{(ratio < .99).sum()} | {(ratio > 1.01).sum()} | {time[:, 0].sum() / time[:, 1].sum():.2f}x | {np.median(time[:, 0] / time[:, 1]):.2f}x | "
+              f"{', '.join(f'{k} {v}' for k, v in sorted(found.items()))} |")
+        details += [f"{a['label']}: {b['links']:.1f} -> {a['links']:.1f} ({a['links'] / b['links'] - 1:+.0%}), {b['seconds']:.0f} -> {a['seconds']:.0f} s, {a['strategy']}"
+                    for a, b in both if abs(a['links'] / b['links'] - 1) > .1]
+        details += [f"{a['label']} {a['variant']}: " + ('did not end' if 'timeout' in a else 'not valid' if not validResult(a) else 'not converged: ' + a['message'])
+                    for pair in P for a in pair if not (validResult(a) and a['converged'])]
+        ax.axhline(1, color='0.5', lw=1)
+        for i, strategy in enumerate(sorted(found)):
+            chosen = [k for k, (a, _) in enumerate(both) if a['strategy'] == strategy]
+            ax.plot([both[k][0]['seconds'] / both[k][1]['seconds'] for k in chosen], ratio[chosen], 'o', ms=5, alpha=.8,
+                    color={'lengthOnly': 'C2', 'twoStage': 'C0', 'adaptive': 'C1'}.get(strategy, 'C3'), label=strategy)
+        ax.set(title=f'{category}\n{(ratio < .99).sum()} shorter, {(ratio > 1.01).sum()} longer (by over 1%)', xscale='log', yscale='log',
+               xlabel=f'time, {other} / adaptive')
+        ax.set_yticks([.25, .5, 1, 2, 4], ['0.25', '0.5', '1', '2', '4'])
+        ax.minorticks_off()
+        ax.grid(color='0.92')
+        ax.set_axisbelow(True)
+        ax.legend(fontsize=7, title='found by', title_fontsize=7)
+    axes[0, 0].set_ylabel(f'link length, {other} / adaptive')
+    fig.tight_layout()
+    fig.savefig(out, dpi=130)
+    print('\nOver 10% apart, and results not valid or not converged:\n' + '\n'.join(details) + f'\n\nWrote {out}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('folders', nargs='+')
     p.add_argument('--out', default='save/categoryBenchmark.png')
+    p.add_argument('--against', help='compare this variant with spots')
     args = p.parse_args()
+    if args.against:
+        return against(args.folders, args.against, args.out)
     manifest = testCases.manifest()
     fig, axes = plt.subplots(1, len(args.folders), figsize=(3.1 * len(args.folders) + .5, 4.2), sharey=True, squeeze=False)
     print('| category | runs | valid | converged | length, final / as built: median (range) | median s | not valid or not converged |\n|' + '---|' * 7)
