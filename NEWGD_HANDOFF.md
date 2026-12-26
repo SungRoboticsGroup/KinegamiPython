@@ -1672,22 +1672,25 @@ the case's configurations and no turn of pi or more.
 - `--check` rebuilds all, `--plot` makes `testCases/categories.png`, `--show NAME --save FILE` writes
   files for `viewConfigurations.py`; `adaptiveSpeedStudy.py --suite <category>` runs one.
 
-First results, 'adaptive' with the defaults (`categoryBenchmark.py`; invalid cases with NewGD
-`a82ed31`, the others just before it, which only differs from deep overlaps):
+Results, 'adaptive' with the defaults and round outward ends (`categoryBenchmark.py`, 2026-12-26):
 
 | category | valid | converged | final length / as built, median (range) | median s |
 |---|---|---|---|---|
-| gimbalChain | 40 of 40 | 40 | 0.38 (0.29-0.68) | 284 |
-| randomChain | 40 of 40 | 40 | 0.77 (0.41-0.90) | 15 |
-| wafrNeutral | 40 of 40 | 39 | 0.11 (0.04-0.53) | 89 |
-| wafrTree | 40 of 40 | 40 | 0.12 (0.04-0.51) | 125 |
-| randomTree | 40 of 40 | 40 | 0.74 (0.31-0.92) | 27 |
-| invalid (24 that can be built) | 22 repaired | 22 | 0.25 (0.04-0.97) | 245 |
+| gimbalChain | 40 of 40 | 40 | 0.38 (0.29-0.68) | 165 |
+| randomChain | 40 of 40 | 40 | 0.76 (0.41-0.90) | 12 |
+| wafrNeutral | 40 of 40 | 40 | 0.11 (0.04-0.49) | 51 |
+| wafrTree | 40 of 40 | 40 | 0.12 (0.04-0.51) | 111 |
+| randomTree | 40 of 40 | 40 | 0.71 (0.48-0.92) | 16 |
+| invalid (30 that can be built) | 27 repaired | 27 | 0.38 (0.04-1.19) | 42 |
 
-- Not converged: wafrNeutral202 (two contacts at a flat end, "Known issues").
-- Not repaired: lengthOnlyTangled8 (tubes through each other) and wafrTree242, which
-  found no feasible state in the first 20 steps.
-- Times are from a loaded machine.
+- No run needed the fallback.  Times: 10 runs at once, nothing else running.
+- Not repaired: lengthOnlyTangled8 (tubes through each other), wafrTree242 (no feasible state in the first 20
+  steps) and wafrTree202 (diverged; its earlier, 0.1% shorter start was repaired).  The 6 'roundEnd' cases are all repaired.
+- What round outward ends cost, on the 113 cases whose start did not change (total length): gimbalChain +0.08%,
+  randomChain +0.5%, wafrNeutral +0.2%, wafrTree +0.1%, randomTree -0.1%.  The median change is at most 0.2%;
+  18 are over 1% longer and 2 shorter.  Of the cases that changed by 5% or more, most earlier results reach into an outward end.
+- WAFR cases with a changed start mostly end within 1% as well; the largest changes are other minima, in both
+  directions (wafrTree207 47.0 -> 69.2, wafrTree236 55.1 -> 49.4), besides wafrNeutral202, 706.7 -> 164.8.
 
 ## Known issues
 - **The WAFR construction did not make room for leaves' round ends: fixed** (2026-12-26).  Everything built
