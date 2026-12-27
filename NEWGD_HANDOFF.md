@@ -1774,9 +1774,21 @@ From the same starts, 10 runs at once in both; ratios are staged / adaptive, len
   - Now a run that never had a feasible state goes back to its start before the final pass, however it ended
     (NewGD's `test_never_feasible_returns_the_start`).  wafrTree206's two-stage run returns its start, ||e|| about 1e-15, with a
     peak of 211 MB; runs that reach a feasible state are unchanged.
-  - A large ||e|| on the way does not mean a run is lost: of the 200 two-stage runs 160 became feasible, 50 of them
-    after an ||e|| over 1 (up to 8.8); of the 40 that never did, 32 passed 1.  So a limit on ||e|| that ends the
-    run would lose more than it saves; one that shortens the repair steps is untested.
+  - That was not enough for a start off its node conditions (invalid-offAxis302, ||e|| = 56, with the repair step below):
+    the final pass diverged from the start itself.  It now takes only steps that reduce ||e|| (NewGD a512632).
+- **Repairs of deep overlaps took bad steps: fixed** (2026-12-27, NewGD ab65c01).  The Gauss-Newton step that repairs
+  contacts moved every variable that crossed a bound onto it at once; from deep overlap the result was usually worse than
+  not moving, and broke the node conditions (planned ||e|| of 6 to 42 from 0).  Now it is solved exactly within
+  the bounds, and a step that no halving makes better is not taken.  Measured on a scratch copy (results the same as the
+  commit's on 7 cases):
+  - 'adaptive', the 200 valid starts: all valid and converged, no length over 1% different, time 0.97-1.04x by category.
+  - The 200 two-stage runs of 'staged': 162 become feasible and converge (160 before; 15 gained, 13 lost), in 0.47x the total
+    time.  With 'adaptive' where they fail, total length 0.932 of adaptive's (0.950 before), mostly from four WAFR trees.
+  - Colliding starts: 27 of 30 repaired as before, but wafrTree202 gained and offAxis302 lost; 0.86x the time.
+    Two are longer: wafrTree230 81.9 -> 195.0, tree802 39.6 -> 43.8.
+  - The results tables by category above are from before this change.
+  - Tried and not used: node conditions first (158 of 200), and also ||e|| limited to 0.1 (126 of 200; total length 0.951).
+    A large ||e|| on the way does not mean a run is lost: 63 of the 162 passed through more than 1 in a repair.
 - **The WAFR construction did not make room for leaves' round ends: fixed** (2026-12-26).  Everything built
   later stays outside a cylinder grown around what is there, but for a leaf the cylinder only held the ball
   through the rim of its flat end, sqrt((len/2)^2 + r^2), and the hemisphere reaches len/2 + r.  Tips and end
