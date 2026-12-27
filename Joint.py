@@ -832,11 +832,20 @@ class Waypoint(Joint):
         
 
 class Tip(Joint):
+    # Whether the gradient-descent optimizer (dubinsGradientDescent.nodeCondition) keeps this tip where it is
+    # relative to the joint before it, as a tool bolted onto that joint, instead of letting it slide along and
+    # turn about its axis. The PSO optimizer does not use it.
+    fixedToParent = False
+
     def __init__(self, r : float, Pose : SE3, length : float, 
-                 closesForward : bool = True, pathIndex : int = 2):
+                 closesForward : bool = True, pathIndex : int = 2, fixedToParent : bool = False):
         if not pathIndex in [0,1,2]:
             raise ValueError("pathIndex must be 0 (x), 1 (y), or 2 (z)")
         self.pidx = pathIndex
+        if fixedToParent:
+            if not closesForward:
+                raise ValueError("A start tip is a root: it has no parent to be fixed to")
+            self.fixedToParent = True
         super().__init__(r, length, Pose, 0)
         self.forward = closesForward
 
@@ -847,7 +856,8 @@ class Tip(Joint):
         return (not self.forward, self.forward)
     
     def __repr__(self):
-        return f"Tip(r={repr(self.r)}, Pose={repr(self.Pose)}, length={repr(self.neutralLength)}, closesForward={repr(self.forward)}, pathIndex={repr(self.pidx)})"
+        return f"Tip(r={repr(self.r)}, Pose={repr(self.Pose)}, length={repr(self.neutralLength)}, closesForward={repr(self.forward)}, pathIndex={repr(self.pidx)}" + \
+                (", fixedToParent=True)" if self.fixedToParent else ")")
     
     def pathIndex(self) -> int:
         return self.pidx
@@ -1080,8 +1090,8 @@ class StartTip(Tip):
         super().__init__(r, Pose, length, closesForward=False, pathIndex=pathIndex)
 
 class EndTip(Tip):
-    def __init__(self, r : float, Pose : SE3, length : float, pathIndex : int = 2):
-        super().__init__(r, Pose, length, closesForward=True, pathIndex=pathIndex)
+    def __init__(self, r : float, Pose : SE3, length : float, pathIndex : int = 2, fixedToParent : bool = False):
+        super().__init__(r, Pose, length, closesForward=True, pathIndex=pathIndex, fixedToParent=fixedToParent)
 
 
 class EndEffectorPart:

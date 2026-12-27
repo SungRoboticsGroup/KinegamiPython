@@ -114,6 +114,7 @@ Open problems: "Known issues" and "Next steps" at the end.
 |---|---|
 | `KinematicTree`: joints (nodes), links from parent distal to child proximal Dubins frames | `PathTree`: nodes, edges from D_u to P_v |
 | Joint, free to slide along and rotate about its z axis (as PSO does) | `OnAxis` node (2 variables), with the joint's fixed geometry as `proximal` / `distal` segments |
+| Tip with `fixedToParent=True` (a tool bolted onto the joint before it) | `PinnedToParent` node: its pose relative to that joint never changes |
 | Waypoint (6-DOF in PSO) | internal `Free` node |
 | `LinkCSC` / `PathCSC` (from `shortestCSC`; roll absorbed by twist angles) | an edge's CSC section Rx, ArcY, Tx, Rx, ArcY, Rx |
 
@@ -1754,6 +1755,22 @@ From the same starts, 10 runs at once in both; ratios are staged / adaptive, len
   chains and random trees, and 3.2x on random chains.
 - Taking the shorter of the two results would give 0.994, 0.981, 0.819, 0.898 and 0.970 of adaptive's length:
   little more than staged alone, except on random chains.
+
+## Real designs: hexapod and PUMA arm (`robotCases.py`, 2026-12-27)
+
+- `hexapodTree()`: the axes of `examples/trees/algorithmHexapod.py` in units of r, the joints of the
+  printed trees (`TransverseRDS3225`, `CoaxialRDS3225`: 2.842 r and 1.891 r long, +-90 degrees), the
+  "twist" joints coaxial.  WAFR construction.  The feet may slide along their axes.
+- `pumaChain(layout)`: the axes of `examples/pumaArm.py` (1 r = 100 mm), generalized gimbal
+  construction, a type per joint (T transverse, +-90 degrees, 2 r long; C coaxial, +-180 degrees, 2 r).
+  The tool is a hemisphere 2 r in front of the last joint, `fixedToParent`.
+- `fixedToParent` (Tip, EndTip; default False): the descent keeps the tip where it is relative to the
+  joint before it.  Every other tip slides along and turns about its axis.  Checked: the arm with the
+  tool ends exactly 2 r longer than without it, every joint in the same place.  PSO ignores it.
+- `pumaIK(X)`: all solutions (up to 8) of the inverse kinematics of the axes, in closed form.  A design
+  slides its joints along their axes, so `configurationOf(chain, q)` gives the same motion in
+  any design; it handles axes that a construction reversed.
+- Tests: `test_robotCases.py`.
 
 ## Known issues
 - **A run that gives up could use up the machine's memory: fixed** (2026-12-26, NewGD 4b00a1a; wafrTree206 with 'staged').  Not the

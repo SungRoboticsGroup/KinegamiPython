@@ -20,6 +20,8 @@ and sets each node's condition from what the PSO optimizer
 
     real joint (anything but a Waypoint)   OnAxis on its z axis (slides along
                                            and rotates about its axis of motion)
+    Tip with fixedToParent=True            PinnedToParent (moves rigidly with
+                                           the joint before it, as a tool)
     internal Waypoint                      Free (6 DOF)
     leaf Waypoint                          Pinned (a free leaf would shrink its
                                            link to nothing)
@@ -62,7 +64,7 @@ from spatialmath import SE3
 from spatialmath.base import transl, trotx, trotz
 
 from dubins_gd import (ArcYSegment, DubinsChain, Free, Joint as GDJoint, OnAxis, PathTree,
-                       Pinned, RxSegment, TxSegment, optimize_tree)
+                       Pinned, PinnedToParent, RxSegment, TxSegment, optimize_tree)
 from dubins_gd.path_optimizer import STOPPED_FEASIBLE, TreeModel, TreeRun
 from dubins_gd.stopping import Custom, DEFAULT_STOPPING, FeasibleWithin, Patience, ProjectedGradient, Stop
 
@@ -213,6 +215,8 @@ def nodeCondition(tree: KinematicTree, index: int, rootOnAxis: bool = True):
         return Free()
     if index == 0 and not rootOnAxis:
         return Pinned()
+    if index > 0 and getattr(joint, 'fixedToParent', False):
+        return PinnedToParent()
     return OnAxis(None, dubinsAxis(joint))
 
 
