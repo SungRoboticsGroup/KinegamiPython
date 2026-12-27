@@ -1799,6 +1799,36 @@ Neutral only, 'adaptive' and 'staged', NewGD `ab65c01`; every result valid and c
 
   All coaxial (26.9 r) is not on either: CTCCCT covers as much.
 
+### Results: the arm in many configurations (`robotStudy.py configurations`, 2026-12-27)
+Collision-free in neutral and n sampled configurations (three nested sequences per layout, both strategies).
+"Unseen": the share of 100 held-out configurations, from the layout's own workspace, in which the result does not
+collide.  Lengths are staged's medians (range), in r.
+
+| layout (coverage) | start | configurations from | neutral | 10 | 30 | unseen, 10 / 30 |
+|---|---|---|---|---|---|---|
+| TTTTTT (0.12) | gimbal | poses all reach | 12.3 | 14.1 (13.0-14.6) | 15.3 (14.7-16.7) | 82% / 87% |
+| CTTCCT (0.34) | gimbal | poses all reach | 15.8 | 15.7 | 15.7 | 33% / 37% |
+| CTCCCT (0.79) | gimbal | poses all reach | 18.9 | 18.9 | 22.6 (19.1-22.6) | 40% / 50% |
+| CCCCCC (0.79) | gimbal | poses all reach | 26.9 | 30.6 (27.9-30.6) | 30.7 (30.6-35.2) | 24% / 26% |
+| CTTCCT | gimbal | own workspace | 15.8 | 19.2 (15.7-22.2) | 21.6 (15.7-22.2) | 64% / 68% |
+| CTCCCT | gimbal | own workspace | 18.9 | 41.0 (18.9-41.1) | 41.6 (21.7-42.2) | 63% / 65% |
+| CCCCCC | gimbal | own workspace | 26.9 | 44.1 (30.6-44.7) | 44.9 (34.8-46.2) | 67% / 68% |
+| TCCCTC (0.53) | gimbal | own workspace | 24.5 | 35.4 (24.9-43.7) | 42.3 (40.5-46.5) | 51% / 76% |
+| CCCCTC (0.63) | gimbal | own workspace | 18.6 | 35.7 (34.0-42.7) | 41.5 (40.8-43.4) | 34% / 61% |
+| CCCTCT (0.75) | gimbal | own workspace | 21.9 | 36.9 (22.5-37.0) | 42.3 (40.6-43.5) | 38% / 65% |
+| TCCCTC | progressive | own workspace | 9.8 | 9.8 (2 of 3 sequences) | not run | 92% |
+
+- **Gimbal starts:** no start collided in a sampled configuration, although the construction promises only neutral;
+  240 of 240 runs valid and converged, no fallback, at most 31 min and 0.65 GB.
+- **Progressive starts** (n = 1, 3, 10; TCCCTC, CCCCTC, CCCTCT), apart by whether they collide in a given configuration:
+  - free (26 runs): all valid, 0.42 of the gimbal start's total length in 2% of its time;
+  - colliding (28 runs): a valid result from 6, all CCCTCT.  CCCCTC (11.3 r in neutral) collides from n = 3 on, and TCCCTC in one sequence at n = 10.
+- "Poses all reach" are those of the narrowest layout, TTTTTT: easy for the others, which then collide in most poses of their own workspace.
+- Being valid in 30 configurations is not being valid in the workspace: 24-39% of unseen ones still collide (own workspace).
+- Staged against adaptive from the gimbal start, total length (time): 0.88 (0.56x) on the shared poses, 0.94 (0.93x)
+  and 0.955 (1.06x) on own workspaces; over 1% shorter in 42 of 120 pairs, longer in 5.
+  Where most sampled configurations are demanding the two usually end in the same place.
+
 ## Known issues
 - **A run that gives up could use up the machine's memory: fixed** (2026-12-26, NewGD 4b00a1a; wafrTree206 with 'staged').  Not the
   inner loop but NewGD's final pass, after the run has already given up:

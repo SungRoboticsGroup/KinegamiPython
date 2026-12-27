@@ -141,20 +141,26 @@ def reportHexapod(out):
 def reportConfigurations(out):
     R = [r for r in load(os.path.join(out, 'configurations.jsonl')) if 'error' not in r]
     chosen = list(readJson(out, 'configurations.json'))
-    neutral = {(r['design'], r['strategy']): r for r in load(os.path.join(out, 'layouts.jsonl')) if 'links' in r}
+    startOf = lambda r: 'progressive' if r.get('progressive') else 'gimbal'
+    neutral = {(r['design'], startOf(r), r['strategy']): r for name in ('layouts.jsonl', 'progressive.jsonl')
+               for r in load(os.path.join(out, name)) if 'links' in r}
     coverage = readJson(out, 'coverage.json')['coverage']
     collided = [r for r in R if sum(r.get('startCollisions', [0]))]
-    print(f"{len(R)} runs; starts that collide in a given configuration: {len(collided)} (counted apart)")
-    for r in collided:
-        print('  ', r['label'], 'timeout' if 'timeout' in r else f"{r['links']:.1f} r {'valid' if valid(r) else 'INVALID'}")
+    print(f"{len(R)} runs; starts that collide in a given configuration: {len(collided)} (apart, below)")
+    for s in STRATEGIES:
+        g = [r for r in collided if r['strategy'] == s]
+        if g:
+            print(f"  {s}: a valid result from {sum(map(valid, g))} of {len(g)}")
     R = [r for r in R if not sum(r.get('startCollisions', [0]))]
-    print('\n| layout (coverage) | strategy | n | valid | converged | timeouts | length, median (range) | minutes, median | held out free: shared / own |\n|' + '---|' * 9)
-    sizes = sorted({r['n'] for r in R})
+    print('\n| layout (coverage) | start | strategy | n | valid | converged | timeouts | length, median (range) | minutes, median | '
+          'held out free: shared / own |\n|' + '---|' * 10)
     curves = {}
-    for l in chosen:
+    columns = [(l, k) for l in chosen for k in ('gimbal', 'progressive') if any(r['design'] == l and startOf(r) == k for r in R)]
+    for l, k in columns:
         for s in STRATEGIES:
-            for n in [0] + sizes:
-                g = ([neutral[l, s]] if n == 0 and (l, s) in neutral else [r for r in R if (r['design'], r['strategy'], r['n']) == (l, s, n)])
+            for n in sorted({0} | {r['n'] for r in R}):
+                g = ([neutral[l, k, s]] if n == 0 and (l, k, s) in neutral else
+                     [r for r in R if (r['design'], startOf(r), r['strategy'], r['n']) == (l, k, s, n)])
                 if not g:
                     continue
                 ok = [r for r in g if valid(r)]
@@ -163,23 +169,27 @@ def reportConfigurations(out):
                 shared, own = (np.mean([h[:half].mean() for h in held]), np.mean([h[half:].mean() for h in held])) if held else (np.nan, np.nan)
                 lengths = [r['links'] for r in ok]
                 minutes = np.median([r.get('seconds', r.get('timeout')) / 60 for r in g])
-                print(f"| {l} ({coverage[l]:.2f}) | {s} | {n} | {len(ok)}/{len(g)} | {sum(r['converged'] for r in ok)} | {sum('timeout' in r for r in g)} | "
-                      + (f"{np.median(lengths):.1f} ({min(lengths):.1f}-{max(lengths):.1f})" if ok else '') + f" | {minutes:.1f} | {shared:.0%} / {own:.0%} |")
+                print(f"| {l} ({coverage[l]:.2f}) | {k} | {s} | {n} | {len(ok)}/{len(g)} | {sum(r['converged'] for r in ok)} | {sum('timeout' in r for r in g)} | "
+                      + (f"{np.median(lengths):.1f} ({min(lengths):.1f}-{max(lengths):.1f})" if ok else '') + f" | {minutes:.1f} | "
+                      + (f"{shared:.0%} / {own:.0%}" if held else '') + ' |')
                 if ok:
-                    curves.setdefault((l, s), []).append((n, np.median(lengths), minutes, shared, own))
-    fig, axes = plt.subplots(3, len(chosen), figsize=(3.6 * len(chosen), 8.5), sharex=True, sharey='row', squeeze=False)
-    for j, l in enumerate(chosen):
+                    curves.setdefault((l, k, s), []).append((n, np.median(lengths), minutes, shared, own))
+    sizes = sorted({r['n'] for r in R})
+    fig, axes = plt.subplots(3, len(columns), figsize=(3.3 * len(columns) + .5, 8.5), sharex=True, sharey='row', squeeze=False)
+    for j, (l, k) in enumerate(columns):
         for s in STRATEGIES:
-            if (l, s) not in curves:
+            if (l, k, s) not in curves:
                 continue
-            c = np.array(curves[l, s])
-            x = np.maximum(c[:, 0], .5)             # (0, neutral only, drawn at 0.5)
+            c = np.array(curves[l, k, s])
+            x = np.maximum(c[:, 0], .4)             # (neutral only, drawn at 0.4)
             axes[0, j].plot(x, c[:, 1], 'o-', color=COLOR[s], label=s)
             axes[1, j].plot(x, c[:, 2], 'o-', color=COLOR[s])
-            axes[2, j].plot(x, 100 * c[:, 3], 'o-', color=COLOR[s])
-        axes[0, j].set_title(f'{l}\ncoverage {coverage[l]:.0%}', fontsize=10)
+            axes[2, j].plot(x, 100 * c[:, 4], 'o-', color=COLOR[s], label='own workspace')
+            axes[2, j].plot(x, 100 * c[:, 3], 'o:', color=COLOR[s], mfc='white', label='shared poses')
+        axes[0, j].set_title(f'{l}, {k} start\ncoverage {coverage[l]:.0%}', fontsize=10)
         axes[2, j].set_xscale('log')
-        axes[2, j].set_xticks([.5] + sizes, ['neutral\nonly'] + [str(n) for n in sizes], fontsize=8)
+        axes[2, j].minorticks_off()
+        axes[2, j].set_xticks([.4] + sizes, ['neutral'] + [str(n) for n in sizes], fontsize=8)
         axes[2, j].set_xlabel('sampled configurations')
         axes[1, j].set_yscale('log')
         for ax in axes[:, j]:
@@ -188,8 +198,9 @@ def reportConfigurations(out):
     axes[2, 0].set_ylim(0, 102)
     axes[0, 0].set_ylabel('length, median (r)')
     axes[1, 0].set_ylabel('time, median (min)')
-    axes[2, 0].set_ylabel('unseen shared configurations\nwithout collisions (%)')
+    axes[2, 0].set_ylabel('unseen configurations\nwithout collisions (%)')
     axes[0, 0].legend(frameon=False)
+    axes[2, 0].legend(frameon=False, fontsize=7)
     save(fig, out, 'configurations.png')
 
 
