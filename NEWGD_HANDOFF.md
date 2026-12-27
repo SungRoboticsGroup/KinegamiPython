@@ -1714,47 +1714,47 @@ the case's configurations and no turn of pi or more.
 - `--check` rebuilds all, `--plot` makes `testCases/categories.png`, `--show NAME --save FILE` writes
   files for `viewConfigurations.py`; `adaptiveSpeedStudy.py --suite <category>` runs one.
 
-Results, 'adaptive' with the defaults and round outward ends (`categoryBenchmark.py`, 2026-12-26):
+Results, 'adaptive' with the defaults (`categoryBenchmark.py`, 2026-12-27, exact repair step):
 
 | category | valid | converged | final length / as built, median (range) | median s |
 |---|---|---|---|---|
-| gimbalChain | 40 of 40 | 40 | 0.38 (0.29-0.68) | 165 |
-| randomChain | 40 of 40 | 40 | 0.76 (0.41-0.90) | 12 |
-| wafrNeutral | 40 of 40 | 40 | 0.11 (0.04-0.49) | 51 |
-| wafrTree | 40 of 40 | 40 | 0.12 (0.04-0.51) | 111 |
+| gimbalChain | 40 of 40 | 40 | 0.38 (0.29-0.68) | 152 |
+| randomChain | 40 of 40 | 40 | 0.76 (0.41-0.90) | 13 |
+| wafrNeutral | 40 of 40 | 40 | 0.11 (0.04-0.49) | 54 |
+| wafrTree | 40 of 40 | 40 | 0.12 (0.04-0.51) | 102 |
 | randomTree | 40 of 40 | 40 | 0.71 (0.48-0.92) | 16 |
-| invalid (30 that can be built) | 27 repaired | 27 | 0.38 (0.04-1.19) | 42 |
+| invalid (30 that can be built) | 28 repaired | 27 | 0.38 (0.04-1.19) | 38 |
 
-- No run needed the fallback.  Times: 10 runs at once, nothing else running.
-- Not repaired: lengthOnlyTangled8 (tubes through each other), wafrTree242 (no feasible state in the first 20
-  steps) and wafrTree202 (diverged; its earlier, 0.1% shorter start was repaired).  The 6 'roundEnd' cases are all repaired.
+- No valid start needed the fallback.  Times: 10 runs at once.
+- Not repaired: lengthOnlyTangled8 (tubes through each other) and wafrTree242.
+  offAxis302 ends valid but not converged.
 - What round outward ends cost, on the 113 cases whose start did not change (total length): gimbalChain +0.08%,
   randomChain +0.5%, wafrNeutral +0.2%, wafrTree +0.1%, randomTree -0.1%.  The median change is at most 0.2%;
   18 are over 1% longer and 2 shorter.  Of the cases that changed by 5% or more, most earlier results reach into an outward end.
 - WAFR cases with a changed start mostly end within 1% as well; the largest changes are other minima, in both
   directions (wafrTree207 47.0 -> 69.2, wafrTree236 55.1 -> 49.4), besides wafrNeutral202, 706.7 -> 164.8.
 
-### 'staged' against 'adaptive' by category (`categoryBenchmark.py --against stagedSpots`, 2026-12-26)
-From the same starts, 10 runs at once in both; ratios are staged / adaptive, lengths over all cases of a category:
+### 'staged' against 'adaptive' by category (`categoryBenchmark.py --against stagedSpots`, 2026-12-27)
+With NewGD's exact repair step (`ab65c01`), both strategies in one batch, 10 runs at once; ratios are staged /
+adaptive, lengths over all cases of a category:
 
-| category | valid and converged, staged | total length | shorter / longer by over 1% | range | total time | median time | fell back |
+| category | valid and converged, both | total length | shorter / longer by over 1% | range | total time | median time | fell back |
 |---|---|---|---|---|---|---|---|
-| gimbalChain | 40 of 40 | 0.995 | 7 / 1 | 0.94-1.01 | 1.3x | 0.75x | 4 |
-| randomChain | 40 of 40 | 0.995 | 8 / 4 | 0.87-1.23 | 4.0x | 2.1x | 5 |
-| wafrNeutral | 40 of 40 | **0.82** | 22 / 1 | 0.31-1.11 | 1.3x | 0.80x | 7 |
-| wafrTree | 39 of 40 | **0.91** | 14 / 3 | 0.56-1.28 | 1.3x | 0.90x | 11 of 39 |
-| randomTree | 40 of 40 | 0.97 | 11 / 4 | 0.75-1.22 | 5.1x | 1.4x | 12 |
+| gimbalChain | 40 of 40 | 0.992 | 8 / 0 | 0.96-1.01 | 0.74x | 0.64x | 4 |
+| randomChain | 40 of 40 | 0.991 | 7 / 2 | 0.87-1.16 | 2.1x | 1.4x | 10 |
+| wafrNeutral | 40 of 40 | **0.81** | 25 / 1 | 0.31-1.11 | 0.54x | 0.52x | 4 |
+| wafrTree | 40 of 40 | **0.80** | 17 / 4 | 0.37-1.20 | 0.69x | 0.68x | 8 |
+| randomTree | 40 of 40 | 0.988 | 10 / 6 | 0.79-1.22 | 1.7x | 0.96x | 12 |
 
-- wafrTree206 ended without a result: its process ran out of memory and was killed ("Known issues").  It is left
-  out of the ratios.
-- staged is much shorter on WAFR trees (wafrNeutral221 111.6 -> 34.8), a little on random trees, and makes
-  almost no difference on chains.  It is not always shorter: 13 of 199 are over 1% longer.
-- Where its two-stage run gives up it falls back to the adaptive search and returns adaptive's result, having
-  spent the time of both.  Those 39 cases take most of the extra time, except on random chains.  On the
-  other cases its total time is 0.85x and 0.75x adaptive's on wafrNeutral and wafrTree, 1.1x and 1.2x on gimbal
-  chains and random trees, and 3.2x on random chains.
-- Taking the shorter of the two results would give 0.994, 0.981, 0.819, 0.898 and 0.970 of adaptive's length:
-  little more than staged alone, except on random chains.
+- On designs from the constructions (gimbal, WAFR) staged is now both shorter and faster.  On random
+  placements, which start short, it gains about 1% and takes about twice the time in total.
+- It is not always shorter: 13 of 200 are over 1% longer, up to 22%.
+- No result of either strategy needed keepValid's fallback on the valid starts.
+- With the old repair step (2026-12-26) staged fell back 39 times instead of 38 but took 1.3-5.1x the time,
+  gained less on wafrTree (0.91), and one run of 200 ran out of memory.
+- Starts that collide (30 cases, promised nothing): each strategy repairs 28.  Neither repairs wafrTree242
+  or lengthOnlyTangled8.  Staged is over 5% shorter on 9 and longer on 2 (wafrTree202 260 -> 455, wafrTree230 195 -> 232).
+- Recommended as the default (not changed: the user's decision).
 
 ## Real designs: hexapod and PUMA arm (`robotCases.py`, 2026-12-27)
 
