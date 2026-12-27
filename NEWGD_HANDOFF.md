@@ -1772,6 +1772,33 @@ adaptive, lengths over all cases of a category:
   any design; it handles axes that a construction reversed.
 - Tests: `test_robotCases.py`.
 
+### Results: neutral only, and the arm's joint types (`robotStudy.py`, `robotReport.py`, 2026-12-27)
+Neutral only, 'adaptive' and 'staged', NewGD `ab65c01`; every result valid and converged unless said.
+
+- **Hexapod:** 1262 -> 81.5 r with both; staged's two-stage run gave up and it fell back to adaptive (483 and 583 s).
+- **PUMA, 64 joint layouts from the gimbal construction** (286-304 r): 128 of 128 valid and converged, 12.3-30.6 r.
+  Staged is 5% shorter in total (over 1% shorter on 32, longer on 12) in 38 min against 48.
+- **Workspace coverage** (`pumaWorkspace.py`): the share of poses sampled from a cube of side 10 r, centered 5 r inwards
+  from the neutral end pose, that some inverse kinematics solution reaches within the joint limits (collisions
+  not considered; 20,000 poses).  All coaxial reaches 0.79, as much as the arm can at all; 5 other
+  layouts lose nothing, such as CTCCCT.  The real arm's CTTCTC reaches 0.21 with +-90 degree transverse joints.
+- **Progressive choice** (`progressiveLayouts.py`): for given joint poses a type affects only the links on either
+  side, so dynamic programming along the chain over type, slide and turn (grid: 0.25 r, 30 degrees) gives the
+  shortest links of every layout in one pass, for length alone.  Its CSC lengths equal `shortestCSC`'s on 600 of 600 random pairs.
+  32 of its 64 designs are collision-free in neutral.
+- **Those 32 are far better starts than the gimbal construction:** all optimized to valid results, 30% shorter
+  in total than from the gimbal start, 30 shorter by over 1% and none longer (TCCCTC 24.5 -> 9.8 r).  So the gimbal start's
+  results are often poor local minima.  The other 32 start with collisions; a valid result came from 3.
+  Unlike the constructions, this start guarantees nothing.
+- **Pareto front of coverage against length** (figure: `robotReport.py front`):
+
+  | start | front (coverage, length in r) |
+  |---|---|
+  | gimbal only | TTTTTT (0.12, 12.3), TTTTTC (0.21, 13.9), TCTTTC (0.21, 15.5), CTTCCT (0.34, 15.7), TTCTCT (0.45, 18.5), CCCCTC (0.63, 18.6), CTCCCT (0.79, 18.9) |
+  | either | TCCCTC (0.53, 9.8), CTCCTC (0.56, 10.7), CCCCTC (0.63, 11.3), CCCTCT (0.76, 15.8), CTCCCT (0.79, 18.9) |
+
+  All coaxial (26.9 r) is not on either: CTCCCT covers as much.
+
 ## Known issues
 - **A run that gives up could use up the machine's memory: fixed** (2026-12-26, NewGD 4b00a1a; wafrTree206 with 'staged').  Not the
   inner loop but NewGD's final pass, after the run has already given up:
